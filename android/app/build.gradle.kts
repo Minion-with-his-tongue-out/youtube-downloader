@@ -19,7 +19,8 @@ android {
         // GitHub builds pass VERSION_CODE (always rising), so every build can update the one before it
         val ciCode = System.getenv("VERSION_CODE")?.toIntOrNull()
         versionCode = ciCode ?: 3
-        versionName = if (ciCode != null) "1.$ciCode" else "1.2"
+        // Shown as 2.1, 2.2, ... (GitHub build number) so newer always looks bigger than the hand-built 1.x
+        versionName = if (ciCode != null) "2.${ciCode - 10}" else "1.2"
         // Where the in-app updater looks for new versions ("owner/repo"); empty = no update button
         val repo = System.getenv("GITHUB_REPOSITORY") ?: (project.findProperty("ytdlRepo") as String?) ?: ""
         buildConfigField("String", "GITHUB_REPO", "\"$repo\"")
