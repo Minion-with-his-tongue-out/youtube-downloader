@@ -1,0 +1,78 @@
+# Builds the Android app on GitHub's computers and publishes it as a Release.
+# The app's "Update now" button downloads the newest Release, so every change pushed
+# here reaches the phone without any build tools on the PC.
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'yt_dlp_plugins/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish the Release
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the version number
+        # Always rising, so each build can update the one before it on the phone
+        run: echo "VERSION_CODE=$(( ${{ github.run_number }} + 10 ))" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Use the shared speed-up plugin from the PC app
+        run: cp yt_dlp_plugins/extractor/fast_jsc.py android/app/src/main/assets/plugins/fastjsc/yt_dlp_plugins/extractor/fast_jsc.py
+
+      - name: Restore the signing key from the repository secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "Missing KEYSTORE_B64 secret" >&2; exit 1; fi
+          mkdir -p android/keystore
+          echo "$KEYSTORE_B64" | base64 -d > android/keystore/release.jks
+          printf '%s' "$KEYSTORE_PASSWORD" > android/keystore/password.txt
+
+      - name: Build
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Name the APKs
+        run: |
+          mkdir out
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp android/app/build/outputs/apk/release/app-$abi-release.apk "out/YT-Downloader-1.$VERSION_CODE-$abi.apk"
+          done
+
+      - name: Publish the Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ env.VERSION_CODE }}
+          name: YT Downloader 1.${{ env.VERSION_CODE }}
+          body: |
+            Samsung phones: download the **arm64-v8a** APK (or tap **Update now** in the app).
+            ${{ github.event.head_commit.message }}
+          files: out/*.apk
+          make_latest: true
+
+      - name: Remove the signing key from the build machine
+        if: always()
+        run: rm -rf android/keystore

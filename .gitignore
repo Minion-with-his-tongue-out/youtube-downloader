@@ -1,0 +1,26 @@
+# --- Never upload: personal or secret ---
+android/keystore/
+*.jks
+*.keystore
+settings.json
+update_result.txt
+local.properties
+
+# --- Big or machine-specific: PC runtime, ffmpeg, caches ---
+env/
+runtime/
+.venv/
+.webview/
+__pycache__/
+*.pyc
+*.dll
+*.exe
+*.apk
+
+# --- Android build output ---
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/.idea/
+*.iml
