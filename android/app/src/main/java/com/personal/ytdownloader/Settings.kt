@@ -29,9 +29,11 @@ data class Settings(
     val wifiOnly: Boolean = false,
     val autoUpdate: Boolean = true,
     val nightly: Boolean = false,
-    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val theme: ThemeMode = ThemeMode.DARK,
     val accent: String = "violet",
     val lastUpdateCheck: Long = 0L,
+    /** Minimalist mode: plain cards, no thumbnails, no charts */
+    val minimal: Boolean = false,
 )
 
 object SettingsStore {
@@ -62,6 +64,7 @@ object SettingsStore {
             theme = e(ThemeMode.values(), "theme", d.theme),
             accent = p.getString("accent", d.accent) ?: d.accent,
             lastUpdateCheck = p.getLong("lastUpdateCheck", 0L),
+            minimal = p.getBoolean("minimal", d.minimal),
         )
     }
 
@@ -76,7 +79,7 @@ object SettingsStore {
             .putBoolean("cooldown", s.cooldown).putBoolean("wifiOnly", s.wifiOnly)
             .putBoolean("autoUpdate", s.autoUpdate).putBoolean("nightly", s.nightly)
             .putString("theme", s.theme.name).putString("accent", s.accent)
-            .putLong("lastUpdateCheck", s.lastUpdateCheck)
+            .putLong("lastUpdateCheck", s.lastUpdateCheck).putBoolean("minimal", s.minimal)
             .apply()
     }
 }

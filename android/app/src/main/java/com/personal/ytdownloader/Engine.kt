@@ -28,7 +28,7 @@ data class Entry(
     val url get() = "https://www.youtube.com/watch?v=$id"
 }
 
-data class ScanResult(val title: String, val channel: String, val entries: List<Entry>)
+data class ScanResult(val title: String, val channel: String, val entries: List<Entry>, val avatar: String = "")
 data class SubTrack(val code: String, val label: String, val auto: Boolean)
 
 /**
@@ -54,6 +54,9 @@ object Engine {
     const val YT_CLIENTS = "youtube:player_client=default,web_embedded,mweb"
 
     val MEDIA_EXT = setOf("mp4", "mkv", "mp3", "m4a", "webm", "opus")
+    /** Separate subtitle files (when "Subtitles inside the video" is off) are saved next to the video */
+    val EXTRA_EXT = setOf("srt", "vtt", "ass")
+    const val META_FILE = "meta.jsonl"
 
     fun normaliseChannelUrl(url: String, tab: ChannelTab): String {
         var u = url.trim().trimEnd('/')
@@ -62,6 +65,10 @@ object Engine {
         }
         return u + tab.suffix
     }
+
+    /** The 11-character video id in a watch / youtu.be / shorts link (for its thumbnail), or null. */
+    fun videoId(url: String): String? =
+        Regex("""(?:v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})""").find(url)?.groupValues?.get(1)
 
     /** Pull the first link out of text shared from the YouTube app ("Check this out https://youtu.be/..."). */
     fun extractUrl(text: String?): String? =
@@ -82,6 +89,10 @@ object Engine {
         r.addOption("--abort-on-unavailable-fragments")
         // Cooldown is a pause BETWEEN playlist videos (DownloadManager.process), never before a single video
         addSpeedOptions(r)
+        // Who made the video, for Insights and Creators (written after the file is finished)
+        r.addCommands(listOf("--print-to-file",
+            "after_move:%(.{id,title,channel,channel_url,uploader,uploader_url,duration})j",
+            File(outDir, META_FILE).absolutePath))
 
         val mp3 = job.format == Format.MP3
         if (mp3) {
@@ -218,6 +229,10 @@ object Engine {
             title = info.optString("title"),
             channel = info.optString("channel").ifEmpty { info.optString("uploader") },
             entries = out,
+            avatar = info.optJSONArray("thumbnails")?.let { th ->
+                (0 until th.length()).mapNotNull { th.optJSONObject(it) }
+                    .firstOrNull { it.optString("id") == "avatar_uncropped" }?.optString("url")
+            }.orEmpty(),
         )
     }
 

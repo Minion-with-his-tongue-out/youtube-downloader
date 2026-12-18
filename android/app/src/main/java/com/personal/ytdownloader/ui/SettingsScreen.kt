@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,12 +49,13 @@ fun SettingsScreen(settings: Settings, modifier: Modifier = Modifier) {
     fun set(change: (Settings) -> Settings) = SettingsStore.update(change)
 
     androidx.compose.foundation.layout.Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        ScreenHeader("Settings")
 
         Section("Appearance") {
+            ToggleRow("Minimalist mode", "A calmer, simpler look: no thumbnails, glows or charts.", settings.minimal) { v -> set { it.copy(minimal = v) } }
             Segmented(ThemeMode.values().toList(), settings.theme, { it.label }) { t -> set { it.copy(theme = t) } }
             Label("Accent colour")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -91,10 +93,22 @@ fun SettingsScreen(settings: Settings, modifier: Modifier = Modifier) {
                 settings.autoUpdate) { v -> set { it.copy(autoUpdate = v) } }
             ToggleRow("Use nightly builds", "Newest fixes first. Turn on if downloads suddenly stop working.",
                 settings.nightly) { v -> set { it.copy(nightly = v) } }
-            Button(onClick = { DownloadManager.updateYtDlpAsync(settings.nightly) }) { Text("Check for updates now") }
+            PillButton("Check yt-dlp now", { DownloadManager.updateYtDlpAsync(settings.nightly) })
             if (updateText.isNotEmpty()) Text(updateText, fontSize = 13.sp)
         }
-        Spacer(Modifier.height(24.dp))
+        Section("Your data") {
+            var ask by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            Text("Download history and app use are kept only on this phone, for Insights and Creators.",
+                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PillButton("Clear history", { ask = true })
+            if (ask) androidx.compose.material3.AlertDialog(
+                onDismissRequest = { ask = false },
+                title = { Text("Clear history?") },
+                text = { Text("Insights and Creators start again from zero. Your downloaded files stay.") },
+                confirmButton = { androidx.compose.material3.TextButton({ com.personal.ytdownloader.History.clear(); ask = false }) { Text("Clear") } },
+                dismissButton = { androidx.compose.material3.TextButton({ ask = false }) { Text("Cancel") } },
+            )
+        }
     }
 }
 

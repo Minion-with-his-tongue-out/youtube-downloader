@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
@@ -47,6 +48,8 @@ data class Job(
     val saved: Int = 0,
     val failed: List<FailedItem> = emptyList(),
     val log: List<String> = emptyList(),
+    /** content:// links of the finished videos/MP3s, for the Play button */
+    val savedUris: List<String> = emptyList(),
 ) {
     val wanted get() = scan?.let { s -> s.entries.count { it.id !in skipIds } } ?: 1
     val active get() = status == JobStatus.QUEUED || status == JobStatus.RUNNING
@@ -154,7 +157,7 @@ object DownloadManager {
             url = if (j.scan != null) j.url else items.first().url,
             title = if (items.size == 1) items.first().title else "Retry: ${j.title}",
             skipIds = emptySet(), status = JobStatus.QUEUED, statusText = "Waiting...", pct = 0f,
-            speed = "", eta = "", item = "", saved = 0, failed = emptyList(), log = emptyList(),
+            speed = "", eta = "", item = "", saved = 0, failed = emptyList(), log = emptyList(), savedUris = emptyList(),
         )
         _jobs.update { it + newJob }
         startService()
@@ -320,16 +323,35 @@ object DownloadManager {
                 }
                 // Finished: move the result(s) into Download/YouTube Downloader
                 edit(id) { it.copy(statusText = prefix + "Saving to Download folder...", pct = 100f, speed = "", eta = "") }
-                val files = dir.listFiles().orEmpty().filter {
-                    it.isFile && it.extension.lowercase() in Engine.MEDIA_EXT && !it.name.contains(".part")
-                }
+                val all = dir.listFiles().orEmpty().filter { it.isFile && !it.name.contains(".part") }
+                val files = all.filter { it.extension.lowercase() in Engine.MEDIA_EXT }
                 if (files.isEmpty()) throw YoutubeDLException("yt-dlp finished but produced no file")
+                val meta = runCatching {
+                    JSONObject(File(dir, Engine.META_FILE).readLines().last { it.isNotBlank() })
+                }.getOrNull()
+                val uris = mutableListOf<String>()
                 files.forEach { f ->
-                    Engine.saveToDownloads(app, f, subFolder)
+                    val size = f.length()
+                    val uri = Engine.saveToDownloads(app, f, subFolder)
                     log(id, "Saved: ${f.name}")
+                    if (uri != null) {
+                        uris += uri.toString()
+                        History.add(DownloadRecord(
+                            videoId = meta?.optString("id").orEmpty().ifBlank { key.takeIf { k -> !k.startsWith("http") } ?: "" },
+                            title = meta?.optString("title").orEmpty().ifBlank { f.nameWithoutExtension },
+                            channel = meta?.optString("channel").orEmpty().ifBlank { meta?.optString("uploader").orEmpty() },
+                            channelUrl = meta?.optString("channel_url").orEmpty().ifBlank { meta?.optString("uploader_url").orEmpty() },
+                            duration = meta?.takeIf { m -> !m.isNull("duration") }?.optDouble("duration"),
+                            format = j.format.short, quality = j.quality.label, size = size,
+                            uri = uri.toString(), at = System.currentTimeMillis(),
+                        ))
+                    }
                 }
+                // Separate .srt files (when "Subtitles inside the video" is off) go next to the video
+                all.filter { it.extension.lowercase() in Engine.EXTRA_EXT }
+                    .forEach { runCatching { Engine.saveToDownloads(app, it, subFolder) } }
                 dir.deleteRecursively()
-                edit(id) { it.copy(saved = it.saved + files.size) }
+                edit(id) { it.copy(saved = it.saved + files.size, savedUris = it.savedUris + uris) }
                 return
             } catch (e: YoutubeDL.CanceledException) {
                 // Either the user cancelled the job, or paused everything

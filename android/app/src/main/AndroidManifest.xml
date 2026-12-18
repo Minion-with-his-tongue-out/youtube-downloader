@@ -37,6 +37,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Plays downloaded files inside the app (keeps playing when rotated, picture-in-picture) -->
+        <activity
+            android:name=".PlayerActivity"
+            android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
+
         <service
             android:name=".DownloadService"
             android:exported="false"
