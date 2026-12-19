@@ -60,12 +60,10 @@ object Updater {
             _busy.value = true
             if (!quiet) _status.value = "Checking for a new version..."
             try {
-                val conn = URL("https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest")
-                    .openConnection() as HttpURLConnection
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 15_000
-                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                // GitHub's API allows only 60 checks an hour per network (mobile networks share one address),
+                // so when it says no, read the latest release from the normal website instead.
+                val json = fromApi() ?: fromWebsite()
+                    ?: throw Exception("GitHub didn't answer. Check your internet connection and try again later.")
                 val rel = parse(json)
                 val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 p.edit().putLong("last", System.currentTimeMillis()).putString("pending", json.toString()).apply()
@@ -83,6 +81,42 @@ object Updater {
             }
         }
     }
+
+    private const val AGENT = "YT-Downloader-Android"
+
+    private fun fromApi(): JSONObject? = try {
+        val conn = URL("https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest")
+            .openConnection() as HttpURLConnection
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", AGENT)
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+        if (conn.responseCode == 200) JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        else { conn.disconnect(); null }
+    } catch (_: Exception) { null }
+
+    /** github.com/<repo>/releases/latest redirects to .../tag/build-N; the APK names follow from N. */
+    private fun fromWebsite(): JSONObject? = try {
+        val repo = BuildConfig.GITHUB_REPO
+        val conn = URL("https://github.com/$repo/releases/latest").openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = false
+        conn.setRequestProperty("User-Agent", AGENT)
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+        val tag = conn.getHeaderField("Location")?.substringAfterLast("/tag/", "")?.substringBefore("?")
+        conn.disconnect()
+        val code = tag?.removePrefix("build-")?.toIntOrNull()
+        if (code == null) null else {
+            val name = "2.${code - 10}"
+            val assets = org.json.JSONArray()
+            for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")) {
+                val file = "YT-Downloader-$name-$abi.apk"
+                assets.put(JSONObject().put("name", file)
+                    .put("browser_download_url", "https://github.com/$repo/releases/download/$tag/$file"))
+            }
+            JSONObject().put("tag_name", tag).put("name", "YT Downloader $name").put("assets", assets)
+        }
+    } catch (_: Exception) { null }
 
     /** Release tags look like "build-42"; the APK for this phone's processor is picked from the assets. */
     private fun parse(json: JSONObject): AppRelease? {
@@ -121,6 +155,7 @@ object Updater {
                 val file = File(app.cacheDir, "update.apk")
                 val conn = URL(rel.apkUrl).openConnection() as HttpURLConnection
                 conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", AGENT)
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 30_000
                 val total = conn.contentLengthLong.takeIf { it > 0 } ?: rel.size
