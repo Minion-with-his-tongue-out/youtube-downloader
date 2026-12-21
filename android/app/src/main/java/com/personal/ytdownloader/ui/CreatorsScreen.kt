@@ -80,7 +80,7 @@ fun CreatorsScreen(settings: Settings, modifier: Modifier = Modifier) {
         scope.launch {
             try {
                 val url = Engine.normaliseChannelUrl(c.url, tab)
-                val scan = withContext(Dispatchers.IO) { Engine.scanEntries(url, limit = 300) }
+                val scan = withContext(Dispatchers.IO) { Engine.scanPage(url, 1, 60) }
                 History.setAvatar(c.url, scan.avatar)
                 if (scan.entries.isEmpty()) error = "No ${tab.label.lowercase()} found on ${c.name}."
                 else browse = Browse(c, url, scan.copy(title = c.name, channel = "", avatar = scan.avatar.ifBlank { avatars[c.url].orEmpty() }))
@@ -115,8 +115,9 @@ fun CreatorsScreen(settings: Settings, modifier: Modifier = Modifier) {
 
     browse?.let { b ->
         PickerDialog(b.scan, initialSkip = b.scan.entries.map { it.id }.toSet(), editing = false,
-            downloaded = b.creator.videoIds, onDismiss = { browse = null }) { skip ->
-            DownloadManager.add(b.url, settings.copy(scope = Scope.CHANNEL), title = b.creator.name, scan = b.scan, skip = skip)
+            downloaded = b.creator.videoIds, onDismiss = { browse = null }, tickNew = false,
+            loader = { start, count -> withContext(Dispatchers.IO) { Engine.scanPage(b.url, start, count) } }) { skip, scan ->
+            DownloadManager.add(b.url, settings.copy(scope = Scope.CHANNEL), title = b.creator.name, scan = scan, skip = skip)
             browse = null
         }
     }

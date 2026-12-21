@@ -23,12 +23,19 @@ data class Entry(
     val live: Boolean,
     val short: Boolean,
     val section: String,
+    /** Upload time in seconds (YouTube only gives "3 weeks ago" in lists, so it is approximate) */
+    val uploaded: Long? = null,
+    val views: Long? = null,
 ) {
     val thumb get() = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
     val url get() = "https://www.youtube.com/watch?v=$id"
 }
 
-data class ScanResult(val title: String, val channel: String, val entries: List<Entry>, val avatar: String = "")
+data class ScanResult(
+    val title: String, val channel: String, val entries: List<Entry>, val avatar: String = "",
+    /** False when more (older) videos can still be loaded with [Engine.scanPage] */
+    val complete: Boolean = true,
+)
 data class SubTrack(val code: String, val label: String, val auto: Boolean)
 
 /**
@@ -190,7 +197,16 @@ object Engine {
      * Quickly list the videos of a playlist or channel without downloading them (flat scan,
      * one light request per page of videos), like engine.scan_entries on the desktop.
      */
-    fun scanEntries(url: String, limit: Int = 5000): ScanResult {
+    fun scanEntries(url: String, limit: Int = 5000): ScanResult = scan(url, "--playlist-end", limit.toString())
+
+    /**
+     * One page of a channel or playlist, newest first: videos [start] to [start]+[count]-1 (counting from 1).
+     * yt-dlp only reads as far into the channel as that page needs, so the first page opens quickly.
+     */
+    fun scanPage(url: String, start: Int, count: Int): ScanResult =
+        scan(url, "--playlist-items", "$start:${start + count - 1}").let { it.copy(complete = it.entries.size < count) }
+
+    private fun scan(url: String, vararg range: String): ScanResult {
         val out = mutableListOf<Entry>()
         val seen = HashSet<String>()
 
@@ -202,7 +218,7 @@ object Engine {
                 // A channel's "Everything" page lists its Videos/Shorts/Live tabs as sub-playlists
                 if (e.has("entries") || ((type == "playlist" || type == "url") && e.optString("ie_key") == "YoutubeTab")) {
                     val sub = if (e.has("entries")) e else runCatching {
-                        dumpJson(e.getString("url"), "--flat-playlist", "--playlist-end", limit.toString())
+                        dumpJson(e.getString("url"), "--flat-playlist", *range)
                     }.getOrNull() ?: continue
                     add(sub.optJSONArray("entries"), sub.optString("title").ifEmpty { section })
                     continue
@@ -218,11 +234,19 @@ object Engine {
                     live = live == "is_live" || live == "is_upcoming",
                     short = e.optString("url").contains("/shorts/"),
                     section = section,
+                    uploaded = when {
+                        !e.isNull("timestamp") && e.has("timestamp") -> e.optLong("timestamp")
+                        e.optString("upload_date").length == 8 -> runCatching {
+                            java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).parse(e.optString("upload_date"))!!.time / 1000
+                        }.getOrNull()
+                        else -> null
+                    },
+                    views = if (e.has("view_count") && !e.isNull("view_count")) e.optLong("view_count") else null,
                 )
             }
         }
 
-        val info = dumpJson(url, "--flat-playlist", "--playlist-end", limit.toString())
+        val info = dumpJson(url, "--flat-playlist", *range)
         if (info.has("entries")) add(info.optJSONArray("entries"), "")
         else add(JSONArray().put(info), "")
         return ScanResult(

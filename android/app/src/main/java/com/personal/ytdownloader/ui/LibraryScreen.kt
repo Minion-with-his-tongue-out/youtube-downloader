@@ -63,6 +63,9 @@ import com.personal.ytdownloader.DownloadRecord
 import com.personal.ytdownloader.Engine
 import com.personal.ytdownloader.History
 import com.personal.ytdownloader.PlayerActivity
+import com.personal.ytdownloader.WatchState
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Person
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
@@ -99,13 +102,20 @@ fun queryLibrary(ctx: Context): List<LibItem> {
 }
 
 private enum class Kind(val label: String) { ALL("All"), VIDEO("Videos"), AUDIO("Music") }
+private enum class Sort(val label: String) {
+    NEWEST("Newest"), OLDEST("Oldest"), TITLE("Title A to Z"), CREATOR("Creator A to Z"),
+    LONGEST("Longest"), SHORTEST("Shortest"), LARGEST("Largest"), SMALLEST("Smallest"),
+}
+private enum class Watched(val label: String) { ANY("Any"), NEW("Not played yet"), STARTED("Half watched"), DONE("Finished") }
 
 /** Play [items] in the in-app player, starting at [start]. */
 fun playFiles(ctx: Context, items: List<LibItem>, start: LibItem, records: Map<String, DownloadRecord>) {
     val list = items.filter { it.playable }
     PlayerActivity.open(ctx, list.map { it.uri.toString() },
         list.map { records[it.uri.toString()]?.title ?: it.name.substringBeforeLast('.') },
-        list.map { it.mime }, list.indexOf(start).coerceAtLeast(0))
+        list.map { it.mime }, list.indexOf(start).coerceAtLeast(0),
+        thumbs = list.map { records[it.uri.toString()]?.thumb.orEmpty() },
+        artists = list.map { records[it.uri.toString()]?.channel.orEmpty() })
 }
 
 @Composable
@@ -116,6 +126,10 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf(Kind.ALL) }
+    var sort by remember { mutableStateOf(Sort.NEWEST) }
+    var creator by remember { mutableStateOf("All") }
+    var watched by remember { mutableStateOf(Watched.ANY) }
+    var finished by remember { mutableStateOf(emptySet<String>()) }
     var confirmDelete by remember { mutableStateOf<LibItem?>(null) }
     val jobs by DownloadManager.jobs.collectAsStateWithLifecycle()
     val history by History.records.collectAsStateWithLifecycle()
@@ -123,12 +137,34 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
     val savedCount = jobs.sumOf { it.saved }
 
     LaunchedEffect(refresh, savedCount) { items = withContext(Dispatchers.IO) { queryLibrary(ctx) } }
-    LifecycleResumeEffect(Unit) { refresh++; onPauseOrDispose { } }
+    LifecycleResumeEffect(Unit) { refresh++; finished = WatchState.finished(ctx); onPauseOrDispose { } }
+
+    fun creatorOf(f: LibItem) = records[f.uri.toString()]?.channel?.takeIf { it.isNotBlank() } ?: f.folder.ifBlank { "Unknown" }
+    val creators = remember(items, records) { listOf("All") + items.map { creatorOf(it) }.distinct().sortedBy { it.lowercase() } }
+    fun state(f: LibItem): Watched {
+        val u = f.uri.toString()
+        return when { u in finished -> Watched.DONE; WatchState.position(ctx, u) > 0 -> Watched.STARTED; else -> Watched.NEW }
+    }
 
     val shown = items.filter {
         (kind == Kind.ALL || (kind == Kind.AUDIO) == it.audio) &&
+            (creator == "All" || creatorOf(it) == creator) &&
+            (watched == Watched.ANY || state(it) == watched) &&
             (query.isBlank() || it.name.contains(query, true) || it.folder.contains(query, true) ||
-                records[it.uri.toString()]?.channel?.contains(query, true) == true)
+                records[it.uri.toString()]?.let { r -> r.title.contains(query, true) || r.channel.contains(query, true) } == true)
+    }.let { list ->
+        fun dur(f: LibItem) = records[f.uri.toString()]?.duration ?: -1.0
+        fun title(f: LibItem) = (records[f.uri.toString()]?.title ?: f.name).lowercase()
+        when (sort) {
+            Sort.NEWEST -> list
+            Sort.OLDEST -> list.reversed()
+            Sort.TITLE -> list.sortedBy { title(it) }
+            Sort.CREATOR -> list.sortedWith(compareBy({ creatorOf(it).lowercase() }, { -it.date }))
+            Sort.LONGEST -> list.sortedByDescending { dur(it) }
+            Sort.SHORTEST -> list.sortedBy { dur(it).takeIf { d -> d >= 0 } ?: Double.MAX_VALUE }
+            Sort.LARGEST -> list.sortedByDescending { it.size }
+            Sort.SMALLEST -> list.sortedBy { it.size }
+        }
     }
 
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 140.dp),
@@ -138,13 +174,28 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
         }
         item { SearchField(query, "Search titles or channels") { query = it } }
         item { Segmented(Kind.values().toList(), kind, { it.label }) { kind = it } }
+        if (items.isNotEmpty()) item {
+            FilterRow {
+                MenuChip("", Sort.values().toList(), sort, { it.label }, Icons.AutoMirrored.Rounded.Sort) { sort = it }
+                if (creators.size > 2) MenuChip("Creator", creators, creator, { it }, Icons.Rounded.Person) { creator = it }
+                MenuChip("Played", Watched.values().toList(), watched, { it.label }) { watched = it }
+                if (sort != Sort.NEWEST || creator != "All" || watched != Watched.ANY || query.isNotBlank())
+                    FilterChip("Clear", false) { sort = Sort.NEWEST; creator = "All"; watched = Watched.ANY; query = "" }
+            }
+        }
+        if (items.isNotEmpty() && shown.size != items.size) item {
+            Text("${shown.size} of ${items.size} files", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (shown.isEmpty()) item {
             EmptyState(Icons.Rounded.VideoLibrary, if (items.isEmpty()) "Nothing here yet" else "No matches",
                 if (items.isEmpty()) "Videos and MP3s you download show up here, ready to play." else "Try another word.")
         }
         items(shown, key = { it.uri.toString() }) { f ->
             val rec = records[f.uri.toString()]
-            LibraryRow(f, rec, minimal,
+            val u = f.uri.toString()
+            val progress = rec?.duration?.takeIf { it > 0 }?.let { d -> (WatchState.position(ctx, u) / 1000.0 / d).toFloat().coerceIn(0f, 1f) }
+                ?.takeIf { it > 0f } ?: if (u in finished) 1f else 0f
+            LibraryRow(f, rec, minimal, progress,
                 onPlay = { if (f.playable) playFiles(ctx, shown, f, records) else openWith(ctx, f) },
                 onShare = {
                     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(f.mime)
@@ -172,7 +223,7 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LibraryRow(f: LibItem, rec: DownloadRecord?, minimal: Boolean, onPlay: () -> Unit, onShare: () -> Unit,
+private fun LibraryRow(f: LibItem, rec: DownloadRecord?, minimal: Boolean, progress: Float, onPlay: () -> Unit, onShare: () -> Unit,
                        onOpenWith: () -> Unit, onDelete: () -> Unit) {
     val title = rec?.title ?: f.name.substringBeforeLast('.')
     val meta = listOfNotNull(
@@ -189,6 +240,9 @@ private fun LibraryRow(f: LibItem, rec: DownloadRecord?, minimal: Boolean, onPla
                         Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                     Badge(Engine.humanDuration(rec?.duration))
+                    // How much has been watched, like YouTube's red line
+                    if (progress > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress).height(3.dp)
+                        .background(MaterialTheme.colorScheme.primary))
                 }
                 Spacer(Modifier.width(12.dp))
             }

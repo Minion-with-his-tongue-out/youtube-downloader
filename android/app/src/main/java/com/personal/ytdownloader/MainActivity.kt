@@ -139,24 +139,19 @@ private fun FloatingNav(selected: Int, modifier: Modifier, onSelect: (Int) -> Un
         modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()
             .shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(shape).background(bar).border(1.dp, Glass.border, shape).padding(6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Icons only, every tab the same width; the chosen one sits on the accent pill
         TABS.forEachIndexed { i, t ->
             val on = i == selected
             val tint by animateColorAsState(if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, label = "tint")
-            Row(
-                Modifier.height(48.dp).clip(RoundedCornerShape(50))
+            Box(
+                Modifier.weight(1f).height(48.dp).padding(horizontal = 3.dp).clip(RoundedCornerShape(50))
                     .then(if (on) Modifier.background(accentFill()) else Modifier)
-                    .clickable(remember { MutableInteractionSource() }, null) { onSelect(i) }
-                    .padding(horizontal = if (on) 16.dp else 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .clickable(remember { MutableInteractionSource() }, null) { onSelect(i) },
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(22.dp))
-                if (on) {
-                    Spacer(Modifier.size(6.dp))
-                    Text(t.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
-                }
+                Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(24.dp))
             }
         }
-    }
-}
+    }}

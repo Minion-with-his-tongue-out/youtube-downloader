@@ -75,6 +75,11 @@ fun SettingsScreen(settings: Settings, modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
+        Section("Playing") {
+            ToggleRow("Keep playing in the background", "Videos keep playing (sound only) when you leave the app or lock the screen, with play, pause and skip in the notification bar. Music always does.",
+                settings.backgroundPlay) { v -> set { it.copy(backgroundPlay = v) } }
+            Text("Player gestures: double-tap left or right to skip 10 seconds (keep tapping for more), double-tap the middle to pause, hold for 2x speed, swipe up or down on the left for brightness and on the right for volume, swipe sideways to scrub, pinch to fill the screen.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Section("Downloads") {
             ToggleRow("Subtitles inside the video", "One file with selectable subtitles. Off = separate .srt files.",
                 settings.subsInside) { v -> set { it.copy(subsInside = v) } }

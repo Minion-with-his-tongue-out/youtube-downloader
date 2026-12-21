@@ -34,6 +34,8 @@ data class Settings(
     val lastUpdateCheck: Long = 0L,
     /** Minimalist mode: plain cards, no thumbnails, no charts */
     val minimal: Boolean = false,
+    /** Videos keep playing (sound only, with controls in the notification bar) when you leave the app or lock the screen */
+    val backgroundPlay: Boolean = true,
 )
 
 object SettingsStore {
@@ -65,6 +67,7 @@ object SettingsStore {
             accent = p.getString("accent", d.accent) ?: d.accent,
             lastUpdateCheck = p.getLong("lastUpdateCheck", 0L),
             minimal = p.getBoolean("minimal", d.minimal),
+            backgroundPlay = p.getBoolean("backgroundPlay", d.backgroundPlay),
         )
     }
 
@@ -79,7 +82,7 @@ object SettingsStore {
             .putBoolean("cooldown", s.cooldown).putBoolean("wifiOnly", s.wifiOnly)
             .putBoolean("autoUpdate", s.autoUpdate).putBoolean("nightly", s.nightly)
             .putString("theme", s.theme.name).putString("accent", s.accent)
-            .putLong("lastUpdateCheck", s.lastUpdateCheck).putBoolean("minimal", s.minimal)
+            .putLong("lastUpdateCheck", s.lastUpdateCheck).putBoolean("minimal", s.minimal).putBoolean("backgroundPlay", s.backgroundPlay)
             .apply()
     }
 }

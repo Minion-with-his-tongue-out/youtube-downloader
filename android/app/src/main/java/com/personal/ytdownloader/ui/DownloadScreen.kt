@@ -26,6 +26,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SubtitlesOff
+import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
@@ -88,6 +101,25 @@ import kotlinx.coroutines.withContext
 /** The picker's open state: a new scan waiting to be queued, or an existing job being edited. */
 private data class PickerState(val url: String, val scan: ScanResult, val skip: Set<String>, val jobId: Long? = null)
 
+/** The download is set up one question at a time, in this order. */
+private enum class Step(val title: String) {
+    LINK("Paste the link"), KIND("What is it?"), FORMAT("Video or music?"),
+    QUALITY("Quality"), SUBS("Subtitles"), REVIEW("Ready to download"),
+}
+
+private fun stepsFor(format: Format) = Step.values().filter { it != Step.SUBS || format != Format.MP3 }
+
+private fun guessScope(link: String) = when {
+    "list=" in link && "watch" !in link -> Scope.PLAYLIST
+    "/@" in link || "/channel/" in link || "/c/" in link || "/user/" in link -> Scope.CHANNEL
+    else -> Scope.SINGLE
+}
+
+private fun qualityName(f: Format, q: Quality) = when (f) {
+    Format.MP3 -> mapOf(Quality.LOWEST to "96 kbps", Quality.MEDIAN to "192 kbps", Quality.HIGHEST to "320 kbps")[q]!!
+    else -> mapOf(Quality.LOWEST to "360p", Quality.MEDIAN to "720p", Quality.HIGHEST to "Best")[q]!!
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit, modifier: Modifier = Modifier) {
@@ -102,33 +134,38 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
     val recent = remember(records) { History.creators(records).filter { it.url.isNotBlank() }.take(12) }
 
     var url by rememberSaveable { mutableStateOf("") }
+    var step by rememberSaveable { mutableStateOf(Step.LINK) }
     var busy by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var picker by remember { mutableStateOf<PickerState?>(null) }
     var subTracks by remember { mutableStateOf<List<SubTrack>?>(null) }
+    var wantSubs by rememberSaveable { mutableStateOf(false) }  // "Add subtitles" chosen, languages being set
 
-    LaunchedEffect(shared) {
-        if (shared != null) {
-            url = shared
-            // Guess the scope from the shared link
-            val s = when {
-                "list=" in shared && "watch" !in shared -> Scope.PLAYLIST
-                "/@" in shared || "/channel/" in shared || "/c/" in shared -> Scope.CHANNEL
-                else -> Scope.SINGLE
-            }
-            SettingsStore.update { it.copy(scope = s) }
-            onSharedUsed()
+    fun set(change: (Settings) -> Settings) = SettingsStore.update(change)
+    val steps = stepsFor(settings.format)
+    fun next() { step = steps.getOrElse(steps.indexOf(step) + 1) { Step.REVIEW } }
+    fun validLink(s: String) = s.trim().startsWith("http")
+
+    fun useLink(link: String) {
+        url = link
+        if (validLink(link)) {
+            set { it.copy(scope = guessScope(link)) }
+            step = Step.KIND
         }
     }
 
-    fun set(change: (Settings) -> Settings) = SettingsStore.update(change)
+    LaunchedEffect(shared) {
+        if (shared != null) { useLink(shared); onSharedUsed() }
+    }
+
+    fun startOver() { url = ""; step = Step.LINK; wantSubs = false }
 
     fun addToQueue() {
         val link = url.trim()
-        if (!link.startsWith("http")) { error = "Paste a YouTube link first."; return }
+        if (!validLink(link)) { error = "Paste a YouTube link first."; step = Step.LINK; return }
         if (settings.scope == Scope.SINGLE) {
             DownloadManager.add(link, settings, title = link)
-            url = ""
+            startOver()
             return
         }
         val target = if (settings.scope == Scope.CHANNEL) Engine.normaliseChannelUrl(link, settings.channelTab) else link
@@ -144,13 +181,32 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
         }
     }
 
+    /** What was chosen at a finished step, shown on its folded card. */
+    fun summary(s: Step) = when (s) {
+        Step.LINK -> url.trim()
+        Step.KIND -> settings.scope.label + if (settings.scope == Scope.CHANNEL) " · ${settings.channelTab.label}" else ""
+        Step.FORMAT -> if (settings.format == Format.MP3) "Music · MP3" else "Video · ${settings.format.short}"
+        Step.QUALITY -> qualityName(settings.format, settings.quality)
+        Step.SUBS -> if (settings.subs) "Yes · ${settings.subLangs.ifBlank { "en" }}" else "No subtitles"
+        Step.REVIEW -> ""
+    }
+
+    // Keep the open step on screen as you move through them
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(step) {
+        if (step == Step.LINK) return@LaunchedEffect
+        val idx = 2 + (if (ready != "") 1 else 0) + steps.indexOf(step)
+        listState.animateScrollToItem((idx - 1).coerceAtLeast(0))
+    }
+
     LazyColumn(
         modifier.fillMaxWidth(),
+        state = listState,
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 140.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ScreenHeader("Download", if (minimal) null else "Paste or share a YouTube link") {
+            ScreenHeader("Download", if (minimal) null else "One step at a time") {
                 RoundIcon(Icons.Rounded.ViewAgenda, if (minimal) "Turn off minimalist mode" else "Minimalist mode",
                     active = minimal) { set { it.copy(minimal = !it.minimal) } }
             }
@@ -165,79 +221,121 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
                 }
             }
         }
-        item {
-            GlassCard {
-                LinkField(url, { url = it }) {
-                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { url = Engine.extractUrl(it) ?: it }
-                }
-                Segmented(Scope.values().toList(), settings.scope, { it.label }) { s -> set { it.copy(scope = s) } }
-                if (settings.scope == Scope.CHANNEL) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ChannelTab.values().forEach { t -> SmallChoice(t.label, settings.channelTab == t) { set { it.copy(channelTab = t) } } }
-                    }
-                }
-            }
-        }
-        if (!minimal && recent.isNotEmpty()) item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Label("Your creators")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(recent, key = { it.url }) { c ->
-                        Column(Modifier.width(64.dp).clickable {
-                            url = c.url
-                            set { it.copy(scope = Scope.CHANNEL, channelTab = ChannelTab.VIDEOS) }
-                        }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            Avatar(c.name, 56.dp, avatars[c.url])
-                            Spacer(Modifier.height(4.dp))
-                            Text(c.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+
+        steps.forEachIndexed { i, s ->
+            val pos = steps.indexOf(step)
+            val state = when { i < pos -> StepState.DONE; i == pos -> StepState.NOW; else -> StepState.LATER }
+            item(key = "step-${s.name}") {
+                StepCard(i + 1, s.title, state, summary(s), onEdit = { step = s }) {
+                    when (s) {
+                        Step.LINK -> {
+                            LinkField(url, { url = it }) {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { useLink(Engine.extractUrl(it) ?: it) }
+                            }
+                            if (!minimal && recent.isNotEmpty()) {
+                                Label("Or one of your creators")
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    items(recent, key = { it.url }) { c ->
+                                        Column(Modifier.width(64.dp).clickable {
+                                            url = c.url
+                                            set { it.copy(scope = Scope.CHANNEL, channelTab = ChannelTab.VIDEOS) }
+                                            step = Step.KIND
+                                        }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Avatar(c.name, 52.dp, avatars[c.url])
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(c.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                        }
+                                    }
+                                }
+                            }
+                            GradientButton("Next", { if (validLink(url)) useLink(url.trim()) else error = "Paste a YouTube link first." },
+                                Modifier.fillMaxWidth(), enabled = url.isNotBlank(), height = 50.dp)
+                        }
+                        Step.KIND -> {
+                            val guess = guessScope(url)
+                            Option("Single video", "Just this one video", Icons.Rounded.Movie,
+                                settings.scope == Scope.SINGLE, hint = guess == Scope.SINGLE) {
+                                set { it.copy(scope = Scope.SINGLE) }; next()
+                            }
+                            Option("Playlist", "Pick videos from the whole list", Icons.Rounded.PlaylistPlay,
+                                settings.scope == Scope.PLAYLIST, hint = guess == Scope.PLAYLIST) {
+                                set { it.copy(scope = Scope.PLAYLIST) }; next()
+                            }
+                            Option("Channel", "Pick videos from the creator's page", Icons.Rounded.People,
+                                settings.scope == Scope.CHANNEL, hint = guess == Scope.CHANNEL) {
+                                set { it.copy(scope = Scope.CHANNEL) }
+                            }
+                            if (settings.scope == Scope.CHANNEL) {
+                                Label("Which part of the channel?")
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ChannelTab.values().forEach { t ->
+                                        SmallChoice(t.label, settings.channelTab == t) { set { it.copy(channelTab = t) }; next() }
+                                    }
+                                }
+                            }
+                        }
+                        Step.FORMAT -> {
+                            Option("Video · MP4", "Plays on every phone, TV and computer", Icons.Rounded.Movie,
+                                settings.format == Format.MP4) { set { it.copy(format = Format.MP4) }; next() }
+                            Option("Video · MKV", "Same quality; some players can't open it", Icons.Rounded.VideoFile,
+                                settings.format == Format.MKV) { set { it.copy(format = Format.MKV) }; next() }
+                            Option("Music · MP3", "Sound only, with the cover picture", Icons.Rounded.MusicNote,
+                                settings.format == Format.MP3) { set { it.copy(format = Format.MP3) }; next() }
+                        }
+                        Step.QUALITY -> {
+                            val mp3 = settings.format == Format.MP3
+                            val notes = if (mp3) listOf("Smallest file, fine for speech", "Good for music", "Best sound, biggest file")
+                                else listOf("Small file, saves space", "HD, a good balance", "Highest available, biggest file")
+                            Quality.values().forEachIndexed { qi, q ->
+                                Option(qualityName(settings.format, q), notes[qi], if (mp3) Icons.Rounded.GraphicEq else Icons.Rounded.HighQuality,
+                                    settings.quality == q) { set { it.copy(quality = q) }; next() }
+                            }
+                        }
+                        Step.SUBS -> {
+                            Option("No subtitles", null, Icons.Rounded.SubtitlesOff, !settings.subs && !wantSubs) {
+                                wantSubs = false; set { it.copy(subs = false) }; next()
+                            }
+                            Option("Add subtitles", if (settings.subsInside) "Inside the video, switch them on or off while watching"
+                                else "Saved as .srt files next to the video", Icons.Rounded.Subtitles, settings.subs || wantSubs) { wantSubs = true }
+                            if (wantSubs) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(settings.subLangs, { v -> set { it.copy(subLangs = v) } }, Modifier.weight(1f),
+                                        label = { Text("Languages (e.g. en, vi)") }, singleLine = true, shape = RoundedCornerShape(16.dp))
+                                    Spacer(Modifier.size(8.dp))
+                                    PillButton("Pick", {
+                                        busy = "Looking up subtitles..."
+                                        scope.launch {
+                                            try { subTracks = withContext(Dispatchers.IO) { Engine.listSubtitles(url.trim()) } }
+                                            catch (e: Exception) { error = "Couldn't list subtitles: ${e.message?.take(200)}" }
+                                            finally { busy = null }
+                                        }
+                                    }, enabled = busy == null)
+                                }
+                                ToggleRow("Include auto-generated", "YouTube's automatic captions when there are no real ones",
+                                    settings.autoSubs) { v -> set { it.copy(autoSubs = v) } }
+                                GradientButton("Next", { set { it.copy(subs = true) }; wantSubs = false; next() },
+                                    Modifier.fillMaxWidth(), height = 50.dp, loading = busy != null, enabled = busy == null)
+                            }
+                        }
+                        Step.REVIEW -> {
+                            Text(if (settings.scope == Scope.SINGLE) "Everything is set. Tap Download to start."
+                                else "Next you'll choose which videos to download.", fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            GradientButton(
+                                busy ?: if (settings.scope == Scope.SINGLE) "Download" else "Choose videos",
+                                { addToQueue() }, Modifier.fillMaxWidth(), enabled = busy == null, loading = busy != null,
+                                icon = if (settings.scope == Scope.SINGLE) Icons.Rounded.Download else Icons.Rounded.PlaylistAdd,
+                            )
+                            TextButton(onClick = { startOver() }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Start over") }
                         }
                     }
                 }
             }
         }
-        item {
-            GlassCard {
-                Label("Format")
-                Segmented(Format.values().toList(), settings.format, { it.short }) { f -> set { it.copy(format = f) } }
-                Label("Quality")
-                Segmented(Quality.values().toList(), settings.quality, { q ->
-                    when (settings.format) {
-                        Format.MP3 -> mapOf(Quality.LOWEST to "96k", Quality.MEDIAN to "192k", Quality.HIGHEST to "320k")[q]!!
-                        else -> mapOf(Quality.LOWEST to "360p", Quality.MEDIAN to "720p", Quality.HIGHEST to "Best")[q]!!
-                    }
-                }) { q -> set { it.copy(quality = q) } }
-                ToggleRow("Subtitles", if (settings.format == Format.MP3) "Saved as .srt next to the MP3"
-                    else if (settings.subsInside) "Inside the video (you can switch them on and off)" else "Saved as .srt files",
-                    settings.subs) { v -> set { it.copy(subs = v) } }
-                if (settings.subs) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(settings.subLangs, { v -> set { it.copy(subLangs = v) } }, Modifier.weight(1f),
-                            label = { Text("Languages (e.g. en, vi)") }, singleLine = true, shape = RoundedCornerShape(16.dp))
-                        Spacer(Modifier.size(8.dp))
-                        PillButton("Pick", {
-                            if (!url.startsWith("http")) { error = "Paste a link first to see its subtitles."; return@PillButton }
-                            busy = "Looking up subtitles..."
-                            scope.launch {
-                                try { subTracks = withContext(Dispatchers.IO) { Engine.listSubtitles(url.trim()) } }
-                                catch (e: Exception) { error = "Couldn't list subtitles: ${e.message?.take(200)}" }
-                                finally { busy = null }
-                            }
-                        })
-                    }
-                    ToggleRow("Include auto-generated", null, settings.autoSubs) { v -> set { it.copy(autoSubs = v) } }
-                }
-            }
-        }
-        item {
-            GradientButton(
-                busy ?: if (settings.scope == Scope.SINGLE) "Download" else "Choose videos",
-                { addToQueue() }, Modifier.fillMaxWidth(), enabled = busy == null, loading = busy != null,
-                icon = if (settings.scope == Scope.SINGLE) Icons.Rounded.Download else Icons.Rounded.PlaylistAdd,
-            )
-        }
+
         if (jobs.isNotEmpty()) item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
                 Text("Queue", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 if (jobs.any { !it.active }) TextButton(onClick = { DownloadManager.clearFinished() }) { Text("Clear finished") }
                 if (jobs.any { it.active }) PillButton(if (paused) "Resume" else "Pause", { DownloadManager.setPaused(!paused) },
@@ -255,12 +353,12 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
 
     picker?.let { p ->
         val downloaded = remember(records) { records.map { it.videoId }.toSet() }
-        PickerDialog(p.scan, p.skip, editing = p.jobId != null, onDismiss = { picker = null }, downloaded = downloaded) { skip ->
+        PickerDialog(p.scan, p.skip, editing = p.jobId != null, onDismiss = { picker = null }, downloaded = downloaded) { skip, _ ->
             if (p.jobId != null) DownloadManager.setSkip(p.jobId, skip)
             else {
                 p.scan.avatar.takeIf { it.isNotBlank() }?.let { History.setAvatar(p.url.substringBefore("/videos").substringBefore("/shorts").substringBefore("/streams"), it) }
                 DownloadManager.add(p.url, settings, title = p.scan.title.ifBlank { p.url }, scan = p.scan, skip = skip)
-                url = ""
+                startOver()
             }
             picker = null
         }
@@ -276,6 +374,80 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
     error?.let { msg ->
         AlertDialog(onDismissRequest = { error = null }, confirmButton = { TextButton({ error = null }) { Text("OK") } },
             text = { Text(msg) })
+    }
+}
+
+private enum class StepState { DONE, NOW, LATER }
+
+/**
+ * One numbered step. Finished steps fold into a line with their answer (tap to change),
+ * the current one is open, and later ones are dimmed so you can see what's coming.
+ */
+@Composable
+private fun StepCard(n: Int, title: String, state: StepState, summary: String, onEdit: () -> Unit,
+                     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    @Composable
+    fun Number() {
+        Box(Modifier.size(30.dp).clip(CircleShape).then(
+            when (state) {
+                StepState.LATER -> Modifier.border(1.5.dp, Glass.border, CircleShape)
+                else -> Modifier.background(accentFill())
+            }), contentAlignment = Alignment.Center) {
+            if (state == StepState.DONE) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            else Text("$n", color = if (state == StepState.NOW) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
+    }
+    when (state) {
+        StepState.NOW -> GlassCard(strong = true) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Number(); Spacer(Modifier.width(12.dp))
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            content()
+        }
+        StepState.DONE -> GlassCard(onClick = onEdit, padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            shape = RoundedCornerShape(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Number(); Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(summary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text("Change", color = primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        StepState.LATER -> Row(Modifier.fillMaxWidth().alpha(0.5f).padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Number(); Spacer(Modifier.width(12.dp))
+            Text(title, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** A big tappable answer. [selected] marks what was used last time; [hint] marks the app's guess. */
+@Composable
+private fun Option(title: String, note: String?, icon: ImageVector, selected: Boolean, hint: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(Glass.fill)
+            .border(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else Glass.border, shape)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (selected) accentFill()
+            else androidx.compose.ui.graphics.Brush.linearGradient(listOf(Glass.fillStrong, Glass.fillStrong))),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = if (selected) Color.White else MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            if (note != null) Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val tag = when { hint -> "Looks like this"; selected -> "Last time"; else -> null }
+        if (tag != null) Text(tag, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
     }
 }
 
