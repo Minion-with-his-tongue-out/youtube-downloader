@@ -98,7 +98,7 @@ object Engine {
         addSpeedOptions(r)
         // Who made the video, for Insights and Creators (written after the file is finished)
         r.addCommands(listOf("--print-to-file",
-            "after_move:%(.{id,title,channel,channel_url,uploader,uploader_url,duration})j",
+            "after_move:%(.{id,title,channel,channel_url,uploader,uploader_url,duration,live_status,media_type,width,height,original_url})j",
             File(outDir, META_FILE).absolutePath))
 
         val mp3 = job.format == Format.MP3

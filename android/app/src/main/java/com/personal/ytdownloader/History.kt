@@ -22,6 +22,7 @@ data class DownloadRecord(
     val size: Long,
     val uri: String,          // the MediaStore file it was saved as
     val at: Long,             // when it finished (ms)
+    val kind: ChannelTab = ChannelTab.VIDEOS,  // VIDEOS, SHORTS or LIVE
 ) {
     val thumb get() = if (videoId.isBlank()) "" else "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
     val isAudio get() = format == "MP3"
@@ -29,7 +30,7 @@ data class DownloadRecord(
     fun toJson(): JSONObject = JSONObject()
         .put("id", videoId).put("title", title).put("channel", channel).put("channelUrl", channelUrl)
         .put("duration", duration ?: JSONObject.NULL).put("format", format).put("quality", quality)
-        .put("size", size).put("uri", uri).put("at", at)
+        .put("size", size).put("uri", uri).put("at", at).put("kind", kind.name)
 
     companion object {
         fun from(o: JSONObject) = DownloadRecord(
@@ -38,7 +39,24 @@ data class DownloadRecord(
             duration = if (o.isNull("duration")) null else o.optDouble("duration"),
             format = o.optString("format"), quality = o.optString("quality"), size = o.optLong("size"),
             uri = o.optString("uri"), at = o.optLong("at"),
+            kind = runCatching { ChannelTab.valueOf(o.optString("kind")) }.getOrNull()
+                // Older downloads didn't note it: anything up to a minute long is most likely a Short
+                ?: if ((if (o.isNull("duration")) null else o.optDouble("duration"))?.let { it in 1.0..60.0 } == true) ChannelTab.SHORTS else ChannelTab.VIDEOS,
         )
+
+        /** Video, Short or live stream, from what yt-dlp says about a download */
+        fun kindOf(meta: JSONObject?): ChannelTab {
+            if (meta == null) return ChannelTab.VIDEOS
+            val live = meta.optString("live_status")
+            val type = meta.optString("media_type")
+            val dur = if (meta.isNull("duration")) 0.0 else meta.optDouble("duration", 0.0)
+            val tall = meta.optInt("height") > meta.optInt("width") && meta.optInt("width") > 0
+            return when {
+                live in setOf("is_live", "was_live", "post_live") || type == "livestream" -> ChannelTab.LIVE
+                type == "short" || meta.optString("original_url").contains("/shorts/") || (tall && dur in 1.0..180.0) -> ChannelTab.SHORTS
+                else -> ChannelTab.VIDEOS
+            }
+        }
     }
 }
 
@@ -51,7 +69,11 @@ data class Creator(
     val lastThumb: String,
     val videoIds: Set<String>,
     val size: Long,
-)
+    /** Downloads of each kind (videos, Shorts, live streams) */
+    val counts: Map<ChannelTab, Int> = emptyMap(),
+) {
+    fun count(tab: ChannelTab) = counts[tab] ?: 0
+}
 
 /**
  * Everything the Insights and Creators screens use, kept only on this phone in the app's private
@@ -95,6 +117,18 @@ object History {
         _records.value = emptyList()
         _usage.value = emptyMap()
         save(); saveUsage()
+    }
+
+    /**
+     * Browsing a channel's Shorts or Live tab tells us for sure which saved files are Shorts or
+     * streams, so older downloads (saved before the app noted this) get sorted correctly too.
+     */
+    @Synchronized
+    fun learnKind(ids: Collection<String>, kind: ChannelTab) {
+        val set = ids.toSet()
+        if (set.isEmpty() || _records.value.none { it.videoId in set && it.kind != kind }) return
+        _records.value = _records.value.map { if (it.videoId in set) it.copy(kind = kind) else it }
+        save()
     }
 
     private fun save() {
@@ -160,6 +194,7 @@ object History {
                     name = last.channel, url = key.takeIf { it.startsWith("http") } ?: "",
                     count = rs.size, lastAt = last.at, lastThumb = last.thumb,
                     videoIds = rs.map { it.videoId }.toSet(), size = rs.sumOf { it.size },
+                    counts = rs.groupingBy { it.kind }.eachCount(),
                 )
             }
             .sortedByDescending { it.lastAt }

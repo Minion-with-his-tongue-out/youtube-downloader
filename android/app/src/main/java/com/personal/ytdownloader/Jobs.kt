@@ -344,6 +344,7 @@ object DownloadManager {
                             duration = meta?.takeIf { m -> !m.isNull("duration") }?.optDouble("duration"),
                             format = j.format.short, quality = j.quality.label, size = size,
                             uri = uri.toString(), at = System.currentTimeMillis(),
+                            kind = DownloadRecord.kindOf(meta),
                         ))
                     }
                 }

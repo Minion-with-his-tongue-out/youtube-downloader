@@ -70,6 +70,13 @@ fun CreatorsScreen(settings: Settings, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(ChannelTab.VIDEOS) }
+    // Creators you've saved this kind from (counted from just those downloads), then everyone else
+    val withKind = remember(records, tab) { History.creators(records.filter { it.kind == tab }) }
+    val others = remember(creators, withKind) {
+        val have = withKind.map { it.url.ifBlank { it.name } }.toSet()
+        creators.filter { it.url.ifBlank { it.name } !in have }
+    }
+    val noun = when (tab) { ChannelTab.SHORTS -> "Shorts"; ChannelTab.LIVE -> "live streams"; else -> "videos" }
     var loading by remember { mutableStateOf<String?>(null) }
     var browse by remember { mutableStateOf<Browse?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -82,6 +89,8 @@ fun CreatorsScreen(settings: Settings, modifier: Modifier = Modifier) {
                 val url = Engine.normaliseChannelUrl(c.url, tab)
                 val scan = withContext(Dispatchers.IO) { Engine.scanPage(url, 1, 60) }
                 History.setAvatar(c.url, scan.avatar)
+                // Now we know for sure which of your saved files are in this tab
+                History.learnKind(scan.entries.map { it.id }.filter { it in c.videoIds }, tab)
                 if (scan.entries.isEmpty()) error = "No ${tab.label.lowercase()} found on ${c.name}."
                 else browse = Browse(c, url, scan.copy(title = c.name, channel = "", avatar = scan.avatar.ifBlank { avatars[c.url].orEmpty() }))
             } catch (e: Exception) {
@@ -90,7 +99,9 @@ fun CreatorsScreen(settings: Settings, modifier: Modifier = Modifier) {
         }
     }
 
-    val shown = if (query.isBlank()) creators else creators.filter { it.name.contains(query, true) }
+    fun match(list: List<Creator>) = if (query.isBlank()) list else list.filter { it.name.contains(query, true) }
+    val shown = match(withKind)
+    val rest = match(others)
 
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -99,17 +110,28 @@ fun CreatorsScreen(settings: Settings, modifier: Modifier = Modifier) {
             item { SearchField(query, "Find a creator") { query = it } }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Label("Show their")
+                    Label("Show")
                     Segmented(listOf(ChannelTab.VIDEOS, ChannelTab.SHORTS, ChannelTab.LIVE), tab, { it.label }) { tab = it }
                 }
+            }
+            item {
+                Text(if (withKind.isEmpty()) "You haven't saved any $noun yet. Tap a creator to browse theirs."
+                    else "${withKind.size} ${if (withKind.size == 1) "creator" else "creators"} you've saved $noun from. Tap one to browse their $noun.",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else item {
             EmptyState(Icons.Rounded.People, "No creators yet",
                 "After you download a video, its channel appears here so you can quickly grab more of their videos.")
         }
-        items(shown, key = { it.url.ifBlank { it.name } }) { c ->
-            if (minimal) CreatorRow(c, avatars[c.url], loading == c.url) { open(c) }
-            else CreatorCard(c, avatars[c.url], loading == c.url) { open(c) }
+        items(shown, key = { "k" + it.url.ifBlank { it.name } }) { c ->
+            if (minimal) CreatorRow(c, noun, avatars[c.url], loading == c.url) { open(c) }
+            else CreatorCard(c, noun, avatars[c.url], loading == c.url) { open(c) }
+        }
+        if (rest.isNotEmpty()) {
+            item { Label(if (shown.isEmpty()) "Your creators" else "No $noun saved from these yet") }
+            items(rest, key = { "o" + it.url.ifBlank { it.name } }) { c ->
+                CreatorRow(c.copy(count = 0), noun, avatars[c.url], loading == c.url) { open(c) }
+            }
         }
     }
 
@@ -140,7 +162,7 @@ private fun ago(ms: Long): String {
 
 /** Glass card over a blurred frame of their latest download, like the reference cards. */
 @Composable
-private fun CreatorCard(c: Creator, avatar: String?, loading: Boolean, onClick: () -> Unit) {
+private fun CreatorCard(c: Creator, noun: String, avatar: String?, loading: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
     Box(Modifier.fillMaxWidth().height(150.dp).clip(shape).border(1.dp, Glass.border, shape).clickable(enabled = !loading, onClick = onClick)) {
         Box(Modifier.fillMaxSize().background(accentBrush(LocalAccent.current.map { it.copy(alpha = 0.5f) })))
@@ -163,7 +185,7 @@ private fun CreatorCard(c: Creator, avatar: String?, loading: Boolean, onClick: 
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("${c.count}", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.width(6.dp))
-                Text(if (c.count == 1) "download" else "downloads", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp,
+                Text(if (c.count == 1) noun.removeSuffix("s").let { if (it == "Short") "Short" else it } else noun, color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp,
                     modifier = Modifier.padding(bottom = 7.dp))
                 Spacer(Modifier.weight(1f))
                 Text(Engine.humanSize(c.size), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 7.dp))
@@ -173,14 +195,14 @@ private fun CreatorCard(c: Creator, avatar: String?, loading: Boolean, onClick: 
 }
 
 @Composable
-private fun CreatorRow(c: Creator, avatar: String?, loading: Boolean, onClick: () -> Unit) {
+private fun CreatorRow(c: Creator, noun: String, avatar: String?, loading: Boolean, onClick: () -> Unit) {
     GlassCard(onClick = onClick, padding = PaddingValues(14.dp), shape = RoundedCornerShape(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Avatar(c.name, 38.dp, avatar)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(c.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${c.count} downloads · ${ago(c.lastAt)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (c.count == 0) "Last download ${ago(c.lastAt)}" else "${c.count} ${if (c.count == 1) noun.removeSuffix("s") else noun} · ${ago(c.lastAt)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             else Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Browse", tint = MaterialTheme.colorScheme.onSurfaceVariant)
