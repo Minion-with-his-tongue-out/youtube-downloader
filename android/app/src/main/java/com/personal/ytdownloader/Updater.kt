@@ -202,6 +202,22 @@ object Updater {
     }
 
     internal fun setStatus(text: String) { _status.value = text }
+
+    /**
+     * Plan B: open the downloaded update in Android's own installer screen, the same as tapping the
+     * APK in My Files. Some phones refuse an app updating itself quietly (for example after it was
+     * installed by hand from a browser or My Files), but always allow this.
+     */
+    fun installViaSystem(context: Context): Boolean {
+        val file = File(context.cacheDir, "update.apk")
+        if (!file.exists()) return false
+        return runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".updates", file)
+            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            _status.value = "Tap Update on Android's screen to finish."
+        }.isSuccess
+    }
 }
 
 /** Receives the installer's answer; shows Android's "Update this app?" screen when it asks for it. */
@@ -217,7 +233,10 @@ class InstallReceiver : BroadcastReceiver() {
                 Updater.setStatus("Tap Update on Android's screen to finish.")
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.setStatus("Updated.")
-            else -> Updater.setStatus(
+            // The phone refused the quiet way (e.g. "Self update is blocked by unknown source package"): use Android's installer
+            else -> if (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty().contains("user", true))
+                Updater.setStatus("Update cancelled.")  // you pressed Cancel on Android's screen
+            else if (!Updater.installViaSystem(context)) Updater.setStatus(
                 "Update didn't install: " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "unknown reason")
             )
         }
