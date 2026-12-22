@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,12 +108,47 @@ private enum class Step(val title: String) {
     QUALITY("Quality"), SUBS("Subtitles"), REVIEW("Ready to download"),
 }
 
-private fun stepsFor(format: Format) = Step.values().filter { it != Step.SUBS || format != Format.MP3 }
+/** What the link already tells us, so we only ask what it doesn't. */
+private enum class LinkKind { VIDEO, PLAYLIST, VIDEO_IN_PLAYLIST, CHANNEL, CHANNEL_TAB, UNKNOWN }
 
-private fun guessScope(link: String) = when {
-    "list=" in link && "watch" !in link -> Scope.PLAYLIST
-    "/@" in link || "/channel/" in link || "/c/" in link || "/user/" in link -> Scope.CHANNEL
+private val CHANNEL_RE = Regex("""/(@[^/?#]+|channel/[^/?#]+|c/[^/?#]+|user/[^/?#]+)(/[a-z]+)?/?([?#]|$)""")
+
+private fun linkKind(link: String): LinkKind {
+    val l = link.trim()
+    val video = "watch?" in l && "v=" in l || "youtu.be/" in l || "/shorts/" in l || "/live/" in l || "/embed/" in l
+    val list = "list=" in l
+    val ch = CHANNEL_RE.find(l)
+    return when {
+        video && list -> LinkKind.VIDEO_IN_PLAYLIST
+        video -> LinkKind.VIDEO
+        list -> LinkKind.PLAYLIST
+        ch != null -> if (channelTabOf(l) != null) LinkKind.CHANNEL_TAB else LinkKind.CHANNEL
+        else -> LinkKind.UNKNOWN
+    }
+}
+
+/** A channel link that already points at one tab, like .../@name/shorts */
+private fun channelTabOf(link: String): ChannelTab? {
+    val tab = CHANNEL_RE.find(link.trim())?.groupValues?.get(2)?.removePrefix("/") ?: return null
+    return ChannelTab.values().firstOrNull { it.suffix == "/$tab" }
+}
+
+private fun guessScope(link: String) = when (linkKind(link)) {
+    LinkKind.PLAYLIST -> Scope.PLAYLIST
+    LinkKind.CHANNEL, LinkKind.CHANNEL_TAB -> Scope.CHANNEL
     else -> Scope.SINGLE
+}
+
+/** The "What is it?" step is only asked when the link leaves something open. */
+private fun stepsFor(format: Format, link: String) = Step.values().filter {
+    (it != Step.SUBS || format != Format.MP3) &&
+        (it != Step.KIND || linkKind(link) in setOf(LinkKind.VIDEO_IN_PLAYLIST, LinkKind.CHANNEL, LinkKind.UNKNOWN))
+}
+
+private fun kindTitle(link: String) = when (linkKind(link)) {
+    LinkKind.VIDEO_IN_PLAYLIST -> "This video or the playlist?"
+    LinkKind.CHANNEL -> "Which part of the channel?"
+    else -> "What is it?"
 }
 
 private fun qualityName(f: Format, q: Quality) = when (f) {
@@ -142,15 +178,18 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
     var wantSubs by rememberSaveable { mutableStateOf(false) }  // "Add subtitles" chosen, languages being set
 
     fun set(change: (Settings) -> Settings) = SettingsStore.update(change)
-    val steps = stepsFor(settings.format)
+    val steps = stepsFor(settings.format, url)
     fun next() { step = steps.getOrElse(steps.indexOf(step) + 1) { Step.REVIEW } }
     fun validLink(s: String) = s.trim().startsWith("http")
 
     fun useLink(link: String) {
         url = link
         if (validLink(link)) {
-            set { it.copy(scope = guessScope(link)) }
-            step = Step.KIND
+            val tab = channelTabOf(link)
+            set { it.copy(scope = guessScope(link), channelTab = tab ?: it.channelTab) }
+            // Skip "What is it?" when the link already says
+            val s = stepsFor(settings.format, link)
+            step = s[1]
         }
     }
 
@@ -183,7 +222,12 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
 
     /** What was chosen at a finished step, shown on its folded card. */
     fun summary(s: Step) = when (s) {
-        Step.LINK -> url.trim()
+        Step.LINK -> when (linkKind(url)) {
+            LinkKind.VIDEO -> "Video · "
+            LinkKind.PLAYLIST -> "Playlist · "
+            LinkKind.CHANNEL_TAB -> "Channel ${settings.channelTab.label} · "
+            else -> ""
+        } + url.trim().removePrefix("https://").removePrefix("www.")
         Step.KIND -> settings.scope.label + if (settings.scope == Scope.CHANNEL) " · ${settings.channelTab.label}" else ""
         Step.FORMAT -> if (settings.format == Format.MP3) "Music · MP3" else "Video · ${settings.format.short}"
         Step.QUALITY -> qualityName(settings.format, settings.quality)
@@ -226,7 +270,7 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
             val pos = steps.indexOf(step)
             val state = when { i < pos -> StepState.DONE; i == pos -> StepState.NOW; else -> StepState.LATER }
             item(key = "step-${s.name}") {
-                StepCard(i + 1, s.title, state, summary(s), onEdit = { step = s }) {
+                StepCard(i + 1, if (s == Step.KIND) kindTitle(url) else s.title, state, summary(s), onEdit = { step = s }) {
                     when (s) {
                         Step.LINK -> {
                             LinkField(url, { url = it }) {
@@ -252,7 +296,20 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
                             GradientButton("Next", { if (validLink(url)) useLink(url.trim()) else error = "Paste a YouTube link first." },
                                 Modifier.fillMaxWidth(), enabled = url.isNotBlank(), height = 50.dp)
                         }
-                        Step.KIND -> {
+                        Step.KIND -> if (linkKind(url) == LinkKind.CHANNEL) {
+                            // It's a channel: the only open question is which part of it
+                            if (settings.scope != Scope.CHANNEL) SideEffect { set { it.copy(scope = Scope.CHANNEL) } }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ChannelTab.values().forEach { t ->
+                                    SmallChoice(t.label, settings.channelTab == t) { set { it.copy(scope = Scope.CHANNEL, channelTab = t) }; next() }
+                                }
+                            }
+                        } else if (linkKind(url) == LinkKind.VIDEO_IN_PLAYLIST) {
+                            Option("Just this video", "Only the one you opened", Icons.Rounded.Movie,
+                                settings.scope == Scope.SINGLE) { set { it.copy(scope = Scope.SINGLE) }; next() }
+                            Option("The whole playlist", "Pick videos from the list it's in", Icons.Rounded.PlaylistPlay,
+                                settings.scope == Scope.PLAYLIST) { set { it.copy(scope = Scope.PLAYLIST) }; next() }
+                        } else {
                             val guess = guessScope(url)
                             Option("Single video", "Just this one video", Icons.Rounded.Movie,
                                 settings.scope == Scope.SINGLE, hint = guess == Scope.SINGLE) {
