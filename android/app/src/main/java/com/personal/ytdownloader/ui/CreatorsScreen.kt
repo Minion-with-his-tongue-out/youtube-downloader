@@ -123,15 +123,16 @@ fun CreatorsScreen(settings: Settings, modifier: Modifier = Modifier) {
             EmptyState(Icons.Rounded.People, "No creators yet",
                 "After you download a video, its channel appears here so you can quickly grab more of their videos.")
         }
-        items(shown, key = { "k" + it.url.ifBlank { it.name } }) { c ->
+        // Same key in both groups, so a creator glides between them when the choice changes
+        items(shown, key = { it.url.ifBlank { it.name } }) { c -> Box(Modifier.animateItem()) {
             if (minimal) CreatorRow(c, noun, avatars[c.url], loading == c.url) { open(c) }
             else CreatorCard(c, noun, avatars[c.url], loading == c.url) { open(c) }
-        }
+        } }
         if (rest.isNotEmpty()) {
-            item { Label(if (shown.isEmpty()) "Your creators" else "No $noun saved from these yet") }
-            items(rest, key = { "o" + it.url.ifBlank { it.name } }) { c ->
+            item(key = "others") { Box(Modifier.animateItem()) { Label(if (shown.isEmpty()) "Your creators" else "No $noun saved from these yet") } }
+            items(rest, key = { it.url.ifBlank { it.name } }) { c -> Box(Modifier.animateItem()) {
                 CreatorRow(c.copy(count = 0), noun, avatars[c.url], loading == c.url) { open(c) }
-            }
+            } }
         }
     }
 

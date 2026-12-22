@@ -1,5 +1,20 @@
 package com.personal.ytdownloader.ui
 
+import kotlinx.coroutines.delay
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateColor
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedContent
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
@@ -179,7 +194,15 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
 
     fun set(change: (Settings) -> Settings) = SettingsStore.update(change)
     val steps = stepsFor(settings.format, url)
-    fun next() { step = steps.getOrElse(steps.indexOf(step) + 1) { Step.REVIEW } }
+    /** Move on from [from] after a blink, so you see your choice light up. A second tap while it folds does nothing. */
+    fun next(from: Step) {
+        scope.launch {
+            delay(130)
+            if (step != from) return@launch
+            val now = stepsFor(SettingsStore.state.value.format, url)
+            step = now.getOrElse(now.indexOf(from) + 1) { Step.REVIEW }
+        }
+    }
     fun validLink(s: String) = s.trim().startsWith("http")
 
     fun useLink(link: String) {
@@ -243,6 +266,10 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
         listState.animateScrollToItem((idx - 1).coerceAtLeast(0))
     }
 
+    // Queue cards glide when one is added or removed, but simply follow along while a step above them opens
+    var settled by remember(step, wantSubs) { mutableStateOf(false) }
+    LaunchedEffect(step, wantSubs) { delay(700); settled = true }
+
     LazyColumn(
         modifier.fillMaxWidth(),
         state = listState,
@@ -270,7 +297,7 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
             val pos = steps.indexOf(step)
             val state = when { i < pos -> StepState.DONE; i == pos -> StepState.NOW; else -> StepState.LATER }
             item(key = "step-${s.name}") {
-                StepCard(i + 1, if (s == Step.KIND) kindTitle(url) else s.title, state, summary(s), onEdit = { step = s }) {
+                StepCard(Modifier, i + 1, if (s == Step.KIND) kindTitle(url) else s.title, state, summary(s), onEdit = { step = s }) {
                     when (s) {
                         Step.LINK -> {
                             LinkField(url, { url = it }) {
@@ -301,44 +328,44 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
                             if (settings.scope != Scope.CHANNEL) SideEffect { set { it.copy(scope = Scope.CHANNEL) } }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ChannelTab.values().forEach { t ->
-                                    SmallChoice(t.label, settings.channelTab == t) { set { it.copy(scope = Scope.CHANNEL, channelTab = t) }; next() }
+                                    SmallChoice(t.label, settings.channelTab == t) { set { it.copy(scope = Scope.CHANNEL, channelTab = t) }; next(s) }
                                 }
                             }
                         } else if (linkKind(url) == LinkKind.VIDEO_IN_PLAYLIST) {
                             Option("Just this video", "Only the one you opened", Icons.Rounded.Movie,
-                                settings.scope == Scope.SINGLE) { set { it.copy(scope = Scope.SINGLE) }; next() }
+                                settings.scope == Scope.SINGLE) { set { it.copy(scope = Scope.SINGLE) }; next(s) }
                             Option("The whole playlist", "Pick videos from the list it's in", Icons.Rounded.PlaylistPlay,
-                                settings.scope == Scope.PLAYLIST) { set { it.copy(scope = Scope.PLAYLIST) }; next() }
+                                settings.scope == Scope.PLAYLIST) { set { it.copy(scope = Scope.PLAYLIST) }; next(s) }
                         } else {
                             val guess = guessScope(url)
                             Option("Single video", "Just this one video", Icons.Rounded.Movie,
                                 settings.scope == Scope.SINGLE, hint = guess == Scope.SINGLE) {
-                                set { it.copy(scope = Scope.SINGLE) }; next()
+                                set { it.copy(scope = Scope.SINGLE) }; next(s)
                             }
                             Option("Playlist", "Pick videos from the whole list", Icons.Rounded.PlaylistPlay,
                                 settings.scope == Scope.PLAYLIST, hint = guess == Scope.PLAYLIST) {
-                                set { it.copy(scope = Scope.PLAYLIST) }; next()
+                                set { it.copy(scope = Scope.PLAYLIST) }; next(s)
                             }
                             Option("Channel", "Pick videos from the creator's page", Icons.Rounded.People,
                                 settings.scope == Scope.CHANNEL, hint = guess == Scope.CHANNEL) {
                                 set { it.copy(scope = Scope.CHANNEL) }
                             }
-                            if (settings.scope == Scope.CHANNEL) {
+                            Expand(settings.scope == Scope.CHANNEL) {
                                 Label("Which part of the channel?")
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     ChannelTab.values().forEach { t ->
-                                        SmallChoice(t.label, settings.channelTab == t) { set { it.copy(channelTab = t) }; next() }
+                                        SmallChoice(t.label, settings.channelTab == t) { set { it.copy(channelTab = t) }; next(s) }
                                     }
                                 }
                             }
                         }
                         Step.FORMAT -> {
                             Option("Video · MP4", "Plays on every phone, TV and computer", Icons.Rounded.Movie,
-                                settings.format == Format.MP4) { set { it.copy(format = Format.MP4) }; next() }
+                                settings.format == Format.MP4) { set { it.copy(format = Format.MP4) }; next(s) }
                             Option("Video · MKV", "Same quality; some players can't open it", Icons.Rounded.VideoFile,
-                                settings.format == Format.MKV) { set { it.copy(format = Format.MKV) }; next() }
+                                settings.format == Format.MKV) { set { it.copy(format = Format.MKV) }; next(s) }
                             Option("Music · MP3", "Sound only, with the cover picture", Icons.Rounded.MusicNote,
-                                settings.format == Format.MP3) { set { it.copy(format = Format.MP3) }; next() }
+                                settings.format == Format.MP3) { set { it.copy(format = Format.MP3) }; next(s) }
                         }
                         Step.QUALITY -> {
                             val mp3 = settings.format == Format.MP3
@@ -346,16 +373,16 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
                                 else listOf("Small file, saves space", "HD, a good balance", "Highest available, biggest file")
                             Quality.values().forEachIndexed { qi, q ->
                                 Option(qualityName(settings.format, q), notes[qi], if (mp3) Icons.Rounded.GraphicEq else Icons.Rounded.HighQuality,
-                                    settings.quality == q) { set { it.copy(quality = q) }; next() }
+                                    settings.quality == q) { set { it.copy(quality = q) }; next(s) }
                             }
                         }
                         Step.SUBS -> {
                             Option("No subtitles", null, Icons.Rounded.SubtitlesOff, !settings.subs && !wantSubs) {
-                                wantSubs = false; set { it.copy(subs = false) }; next()
+                                wantSubs = false; set { it.copy(subs = false) }; next(s)
                             }
                             Option("Add subtitles", if (settings.subsInside) "Inside the video, switch them on or off while watching"
                                 else "Saved as .srt files next to the video", Icons.Rounded.Subtitles, settings.subs || wantSubs) { wantSubs = true }
-                            if (wantSubs) {
+                            Expand(wantSubs) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedTextField(settings.subLangs, { v -> set { it.copy(subLangs = v) } }, Modifier.weight(1f),
                                         label = { Text("Languages (e.g. en, vi)") }, singleLine = true, shape = RoundedCornerShape(16.dp))
@@ -371,7 +398,7 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
                                 }
                                 ToggleRow("Include auto-generated", "YouTube's automatic captions when there are no real ones",
                                     settings.autoSubs) { v -> set { it.copy(autoSubs = v) } }
-                                GradientButton("Next", { set { it.copy(subs = true) }; wantSubs = false; next() },
+                                GradientButton("Next", { set { it.copy(subs = true) }; wantSubs = false; next(s) },
                                     Modifier.fillMaxWidth(), height = 50.dp, loading = busy != null, enabled = busy == null)
                             }
                         }
@@ -391,7 +418,7 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
             }
         }
 
-        if (jobs.isNotEmpty()) item {
+        if (jobs.isNotEmpty()) item(key = "queue") {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
                 Text("Queue", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 if (jobs.any { !it.active }) TextButton(onClick = { DownloadManager.clearFinished() }) { Text("Clear finished") }
@@ -400,7 +427,7 @@ fun DownloadScreen(settings: Settings, shared: String?, onSharedUsed: () -> Unit
             }
         }
         items(jobs.reversed(), key = { it.id }) { job ->
-            JobCard(job, paused, minimal, onEdit = { picker = PickerState(job.url, job.scan!!, job.skipIds, job.id) }, onPlay = {
+            JobCard(Modifier.animateItem(placementSpec = if (settled) slideSpec() else snap()), job, paused, minimal, onEdit = { picker = PickerState(job.url, job.scan!!, job.skipIds, job.id) }, onPlay = {
                 val recs = History.records.value.associateBy { it.uri }
                 PlayerActivity.open(ctx, job.savedUris, job.savedUris.map { recs[it]?.title ?: job.title },
                     job.savedUris.map { if (recs[it]?.isAudio == true) "audio/mpeg" else "video/*" }, 0)
@@ -441,11 +468,11 @@ private enum class StepState { DONE, NOW, LATER }
  * the current one is open, and later ones are dimmed so you can see what's coming.
  */
 @Composable
-private fun StepCard(n: Int, title: String, state: StepState, summary: String, onEdit: () -> Unit,
+private fun StepCard(modifier: Modifier, n: Int, title: String, state: StepState, summary: String, onEdit: () -> Unit,
                      content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     @Composable
-    fun Number() {
+    fun Number(state: StepState) {
         Box(Modifier.size(30.dp).clip(CircleShape).then(
             when (state) {
                 StepState.LATER -> Modifier.border(1.5.dp, Glass.border, CircleShape)
@@ -456,29 +483,41 @@ private fun StepCard(n: Int, title: String, state: StepState, summary: String, o
                 fontWeight = FontWeight.Bold, fontSize = 14.sp)
         }
     }
-    when (state) {
-        StepState.NOW -> GlassCard(strong = true) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Number(); Spacer(Modifier.width(12.dp))
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
-            content()
-        }
-        StepState.DONE -> GlassCard(onClick = onEdit, padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            shape = RoundedCornerShape(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Number(); Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(summary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // One box that changes size, colour and roundness, while what's in it cross-fades
+    val move = updateTransition(state, label = "step")
+    val fill by move.animateColor({ fadeSpec() }, label = "fill") {
+        when (it) { StepState.NOW -> Glass.fillStrong; StepState.DONE -> Glass.fill; StepState.LATER -> Glass.fill.copy(alpha = 0f) }
+    }
+    val line by move.animateColor({ fadeSpec() }, label = "line") { if (it == StepState.LATER) Glass.border.copy(alpha = 0f) else Glass.border }
+    val corner by move.animateDp({ sizeSpec() }, label = "corner") { if (it == StepState.NOW) 26.dp else 20.dp }
+    val shape = RoundedCornerShape(corner)
+    Box(modifier.fillMaxWidth().clip(shape).background(fill).border(1.dp, line, shape)
+        .clickable(enabled = state == StepState.DONE, onClick = onEdit)) {
+        move.AnimatedContent(transitionSpec = {
+            fadeIn(tween(200, delayMillis = 30)) togetherWith fadeOut(tween(150)) using SizeTransform(clip = true) { _, _ -> sizeSpec() }
+        }) { shown ->
+            when (shown) {
+                StepState.NOW -> Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Number(shown); Spacer(Modifier.width(12.dp))
+                        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                    content()
                 }
-                Text("Change", color = primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                StepState.DONE -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Number(shown); Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(summary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("Change", color = primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                StepState.LATER -> Row(Modifier.fillMaxWidth().alpha(0.5f).padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Number(shown); Spacer(Modifier.width(12.dp))
+                    Text(title, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-        }
-        StepState.LATER -> Row(Modifier.fillMaxWidth().alpha(0.5f).padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Number(); Spacer(Modifier.width(12.dp))
-            Text(title, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -487,16 +526,18 @@ private fun StepCard(n: Int, title: String, state: StepState, summary: String, o
 @Composable
 private fun Option(title: String, note: String?, icon: ImageVector, selected: Boolean, hint: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
+    val line by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else Glass.border, fadeSpec(), label = "line")
+    val width by animateDpAsState(if (selected) 2.dp else 1.dp, fadeSpec(), label = "width")
+    val tint by animateColorAsState(if (selected) Color.White else MaterialTheme.colorScheme.primary, fadeSpec(), label = "tint")
     Row(
         Modifier.fillMaxWidth().clip(shape).background(Glass.fill)
-            .border(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else Glass.border, shape)
+            .border(width, line, shape)
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(if (selected) accentFill()
-            else androidx.compose.ui.graphics.Brush.linearGradient(listOf(Glass.fillStrong, Glass.fillStrong))),
+        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).accentWhen(selected, Glass.fillStrong),
             contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = if (selected) Color.White else MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -539,16 +580,16 @@ private fun LinkField(value: String, onChange: (String) -> Unit, onPaste: () -> 
 
 @Composable
 private fun SmallChoice(text: String, selected: Boolean, onClick: () -> Unit) {
-    Text(text, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+    val color by animateColorAsState(if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fadeSpec(), label = "choice")
+    Text(text, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = color,
         modifier = Modifier.clip(RoundedCornerShape(50))
-            .background(if (selected) accentFill() else androidx.compose.ui.graphics.Brush.linearGradient(listOf(Glass.fillStrong, Glass.fillStrong)))
+            .accentWhen(selected, Glass.fillStrong)
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp))
 }
 
 @Composable
-private fun JobCard(job: Job, paused: Boolean, minimal: Boolean, onEdit: () -> Unit, onPlay: () -> Unit) {
-    GlassCard(padding = PaddingValues(14.dp), shape = RoundedCornerShape(24.dp)) {
+private fun JobCard(modifier: Modifier, job: Job, paused: Boolean, minimal: Boolean, onEdit: () -> Unit, onPlay: () -> Unit) {
+    GlassCard(modifier, padding = PaddingValues(14.dp), shape = RoundedCornerShape(24.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             if (!minimal) {
                 val vid = if (job.scan == null) Engine.videoId(job.url) else job.scan.entries.firstOrNull { it.id !in job.skipIds }?.id
@@ -586,7 +627,8 @@ private fun JobCard(job: Job, paused: Boolean, minimal: Boolean, onEdit: () -> U
         }
         if (job.status == JobStatus.RUNNING) {
             if (job.speed.isNotEmpty()) {
-                LinearProgressIndicator(progress = { job.pct / 100f }, Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+                val pct by animateFloatAsState(job.pct / 100f, tween(300, easing = LinearEasing), label = "progress")
+                LinearProgressIndicator(progress = { pct }, Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
                     trackColor = Glass.fillStrong, drawStopIndicator = {})
                 Text("${job.pct.toInt()}%  ·  ${job.speed}" + if (job.eta.isNotEmpty()) "  ·  ${job.eta} left" else "",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -1,5 +1,13 @@
 package com.personal.ytdownloader.ui
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -137,15 +145,24 @@ fun PickerDialog(
         }
     }
 
+    // Slides up when opened; closing plays the way back down first
+    val open = remember { MutableTransitionState(false).apply { targetState = true } }
+    fun close(then: () -> Unit) {
+        if (!open.targetState) return
+        open.targetState = false
+        scope.launch { snapshotFlow { open.isIdle && !open.currentState }.first { it }; then() }
+    }
+
     // The dialog's own window doesn't get the system bar sizes, so take them from the screen behind it
     val bars = WindowInsets.systemBars.asPaddingValues()
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismissRequest = { close(onDismiss) }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = androidx.compose.ui.platform.LocalView.current
         androidx.compose.runtime.SideEffect {
             (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setFlags(
                 android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         }
-        AppBackground {
+        AnimatedVisibility(open, enter = slideInVertically(sizeSpec()) { it / 4 } + fadeIn(fadeSpec()),
+            exit = slideOutVertically(tween(200)) { it / 4 } + fadeOut(tween(180))) { AppBackground {
             Column(Modifier.fillMaxSize().padding(bars)) {
                 Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (current.channel.isNotBlank() || current.avatar.isNotBlank()) {
@@ -161,7 +178,7 @@ fun PickerDialog(
                             saved.takeIf { it > 0 }?.let { "$it already saved" },
                         ).joinToString(" · "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
-                    RoundIcon(Icons.Rounded.Close, "Close", onClick = onDismiss)
+                    RoundIcon(Icons.Rounded.Close, "Close", onClick = { close(onDismiss) })
                 }
                 Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SearchField(query, "Search these videos") { query = it }
@@ -181,7 +198,7 @@ fun PickerDialog(
                 }
                 LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(horizontal = 12.dp)) {
                     items(shown, key = { it.id }) { e ->
-                        PickRow(e, ticked = e.id !in skip, saved = e.id in downloaded, minimal = minimal) {
+                        PickRow(e, ticked = e.id !in skip, saved = e.id in downloaded, minimal = minimal, Modifier.animateItem()) {
                             skip = if (e.id !in skip) skip + e.id else skip - e.id
                         }
                     }
@@ -217,19 +234,19 @@ fun PickerDialog(
                     }
                 }
                 Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillButton("Cancel", onDismiss, Modifier.weight(1f))
-                    GradientButton(if (editing) "Save choice" else "Download $chosen", { onConfirm(skip, current) }, Modifier.weight(2f),
+                    PillButton("Cancel", { close(onDismiss) }, Modifier.weight(1f))
+                    GradientButton(if (editing) "Save choice" else "Download $chosen", { close { onConfirm(skip, current) } }, Modifier.weight(2f),
                         enabled = chosen > 0, icon = if (editing) null else Icons.Rounded.Download, height = 50.dp)
                 }
             }
-        }
+        } }
     }
 }
 
 @Composable
-private fun PickRow(e: Entry, ticked: Boolean, saved: Boolean, minimal: Boolean, onToggle: () -> Unit) {
+private fun PickRow(e: Entry, ticked: Boolean, saved: Boolean, minimal: Boolean, modifier: Modifier, onToggle: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 6.dp, vertical = if (minimal) 4.dp else 7.dp),
+        modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 6.dp, vertical = if (minimal) 4.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = ticked, onCheckedChange = null,

@@ -25,10 +25,11 @@ import com.personal.ytdownloader.Updater
 @Composable
 fun AppUpdateBanner() {
     val rel by Updater.available.collectAsStateWithLifecycle()
-    val r = rel ?: return
-    Section("App update available") {
-        Text("Version ${r.name} is ready (you have ${BuildConfig.VERSION_NAME}).", fontSize = 14.sp)
-        AppUpdateControls()
+    Expand(rel != null) {
+        Section("App update available") {
+            Text("Version ${rel?.name.orEmpty()} is ready (you have ${BuildConfig.VERSION_NAME}).", fontSize = 14.sp)
+            AppUpdateControls()
+        }
     }
 }
 

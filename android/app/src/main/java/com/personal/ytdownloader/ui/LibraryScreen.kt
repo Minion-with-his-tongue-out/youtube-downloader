@@ -183,19 +183,19 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
                     FilterChip("Clear", false) { sort = Sort.NEWEST; creator = "All"; watched = Watched.ANY; query = "" }
             }
         }
-        if (items.isNotEmpty() && shown.size != items.size) item {
+        if (items.isNotEmpty() && shown.size != items.size) item(key = "count") {
             Text("${shown.size} of ${items.size} files", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (shown.isEmpty()) item {
-            EmptyState(Icons.Rounded.VideoLibrary, if (items.isEmpty()) "Nothing here yet" else "No matches",
-                if (items.isEmpty()) "Videos and MP3s you download show up here, ready to play." else "Try another word.")
+        if (shown.isEmpty()) item(key = "empty") {
+            Box(Modifier.animateItem()) { EmptyState(Icons.Rounded.VideoLibrary, if (items.isEmpty()) "Nothing here yet" else "No matches",
+                if (items.isEmpty()) "Videos and MP3s you download show up here, ready to play." else "Try another word.") }
         }
         items(shown, key = { it.uri.toString() }) { f ->
             val rec = records[f.uri.toString()]
             val u = f.uri.toString()
             val progress = rec?.duration?.takeIf { it > 0 }?.let { d -> (WatchState.position(ctx, u) / 1000.0 / d).toFloat().coerceIn(0f, 1f) }
                 ?.takeIf { it > 0f } ?: if (u in finished) 1f else 0f
-            LibraryRow(f, rec, minimal, progress,
+            LibraryRow(f, rec, minimal, progress, Modifier.animateItem(),
                 onPlay = { if (f.playable) playFiles(ctx, shown, f, records) else openWith(ctx, f) },
                 onShare = {
                     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(f.mime)
@@ -223,7 +223,7 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LibraryRow(f: LibItem, rec: DownloadRecord?, minimal: Boolean, progress: Float, onPlay: () -> Unit, onShare: () -> Unit,
+private fun LibraryRow(f: LibItem, rec: DownloadRecord?, minimal: Boolean, progress: Float, modifier: Modifier, onPlay: () -> Unit, onShare: () -> Unit,
                        onOpenWith: () -> Unit, onDelete: () -> Unit) {
     val title = rec?.title ?: f.name.substringBeforeLast('.')
     val meta = listOfNotNull(
@@ -231,7 +231,7 @@ private fun LibraryRow(f: LibItem, rec: DownloadRecord?, minimal: Boolean, progr
         Engine.humanSize(f.size),
         DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(f.date)),
     ).joinToString(" · ")
-    GlassCard(onClick = onPlay, padding = PaddingValues(if (minimal) 12.dp else 10.dp), shape = RoundedCornerShape(22.dp)) {
+    GlassCard(modifier, onClick = onPlay, padding = PaddingValues(if (minimal) 12.dp else 10.dp), shape = RoundedCornerShape(22.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!minimal) {
                 Thumb(rec?.thumb, Modifier.width(124.dp).aspectRatio(16f / 9f), audio = f.audio) {

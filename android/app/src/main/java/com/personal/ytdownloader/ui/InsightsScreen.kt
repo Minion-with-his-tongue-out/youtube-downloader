@@ -1,5 +1,10 @@
 package com.personal.ytdownloader.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -89,7 +94,8 @@ fun InsightsScreen(modifier: Modifier = Modifier) {
             GlassCard {
                 Label("Downloads")
                 Row(verticalAlignment = Alignment.Bottom) {
-                    GradientText(inRange.size.toString(), MaterialTheme.typography.displaySmall.copy(fontSize = 54.sp))
+                    val count by animateIntAsState(inRange.size, tween(450), label = "count")
+                    GradientText(count.toString(), MaterialTheme.typography.displaySmall.copy(fontSize = 54.sp))
                     Spacer(Modifier.width(10.dp))
                     val diff = inRange.size - prev.size
                     if (range != Range.YEAR) Text(
@@ -156,8 +162,9 @@ fun InsightsScreen(modifier: Modifier = Modifier) {
                         Column(Modifier.weight(1f)) {
                             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Spacer(Modifier.height(4.dp))
+                            val part by animateFloatAsState(n / max.toFloat(), sizeSpec(), label = "part")
                             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Glass.fillStrong)) {
-                                Box(Modifier.fillMaxWidth(n / max.toFloat()).height(6.dp).clip(RoundedCornerShape(50))
+                                Box(Modifier.fillMaxWidth(part).height(6.dp).clip(RoundedCornerShape(50))
                                     .background(if (minimal) Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary))
                                         else accentFill()))
                             }
@@ -226,6 +233,9 @@ private fun BarChart(data: List<Bar>, modifier: Modifier, unit: String = "") {
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val max = (data.maxOfOrNull { it.value } ?: 0).coerceAtLeast(1)
     val peak = data.indexOfLast { it.value == max && it.value > 0 }
+    // Bars rise from the bottom whenever the numbers change
+    val grow = remember(data) { Animatable(0f) }
+    LaunchedEffect(data) { grow.animateTo(1f, tween(500)) }
     Column(modifier) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Canvas(Modifier.matchParentSize()) {
@@ -236,7 +246,7 @@ private fun BarChart(data: List<Bar>, modifier: Modifier, unit: String = "") {
                     val x = slot * i + (slot - w) / 2
                     drawRoundRect(track, Offset(x, top), Size(w, size.height - top), CornerRadius(w / 2))
                     if (b.value > 0) {
-                        val h = ((size.height - top) * b.value / max).coerceAtLeast(w)
+                        val h = ((size.height - top) * b.value / max * grow.value).coerceAtLeast(w)
                         drawRoundRect(
                             Brush.verticalGradient(if (i == peak) listOf(accent[2], accent[0]) else listOf(accent[0].copy(alpha = 0.85f), accent[0].copy(alpha = 0.45f)),
                                 startY = size.height - h, endY = size.height),

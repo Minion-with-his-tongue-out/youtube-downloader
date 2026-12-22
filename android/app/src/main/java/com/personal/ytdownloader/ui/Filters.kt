@@ -1,6 +1,9 @@
 package com.personal.ytdownloader.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.ui.draw.rotate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -50,12 +52,12 @@ fun FilterChip(text: String, active: Boolean, icon: ImageVector? = null, onClick
     val shape = RoundedCornerShape(50)
     Row(
         Modifier.clip(shape)
-            .background(if (active) accentFill() else Brush.linearGradient(listOf(Glass.fillStrong, Glass.fillStrong)))
+            .accentWhen(active, Glass.fillStrong)
             .border(1.dp, if (active) Color.Transparent else Glass.border, shape)
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+        val color by animateColorAsState(if (active) Color.White else MaterialTheme.colorScheme.onSurface, fadeSpec(), label = "chip")
         if (icon != null) { Icon(icon, null, tint = color, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)) }
         Text(text, color = color, fontSize = 13.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
     }
@@ -70,16 +72,17 @@ fun <T> MenuChip(label: String, options: List<T>, selected: T, name: (T) -> Stri
         val shape = RoundedCornerShape(50)
         Row(
             Modifier.clip(shape)
-                .background(if (active) accentFill() else Brush.linearGradient(listOf(Glass.fillStrong, Glass.fillStrong)))
+                .accentWhen(active, Glass.fillStrong)
                 .border(1.dp, if (active) Color.Transparent else Glass.border, shape)
-                .clickable { open = true }.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                .clickable { open = true }.animateContentSize(sizeSpec()).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+            val color by animateColorAsState(if (active) Color.White else MaterialTheme.colorScheme.onSurface, fadeSpec(), label = "chip")
             if (icon != null) { Icon(icon, null, tint = color, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)) }
             Text(if (label.isEmpty()) name(selected) else "$label: ${name(selected)}", color = color, fontSize = 13.sp,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = color, modifier = Modifier.size(18.dp))
+            val turn by animateFloatAsState(if (open) 180f else 0f, slideSpec(), label = "arrow")
+            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = color, modifier = Modifier.size(18.dp).rotate(turn))
         }
         DropdownMenu(open, { open = false }) {
             options.forEach { o ->

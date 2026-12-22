@@ -1,5 +1,12 @@
 package com.personal.ytdownloader
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContent
 import android.Manifest
 import android.content.Intent
 import android.os.Bundle
@@ -63,7 +70,8 @@ import com.personal.ytdownloader.ui.LibraryScreen
 import com.personal.ytdownloader.ui.LocalAccent
 import com.personal.ytdownloader.ui.LocalDark
 import com.personal.ytdownloader.ui.SettingsScreen
-import com.personal.ytdownloader.ui.accentFill
+import com.personal.ytdownloader.ui.SlidingPill
+import com.personal.ytdownloader.ui.sizeSpec
 
 private data class Tab(val label: String, val icon: ImageVector)
 
@@ -94,12 +102,19 @@ class MainActivity : ComponentActivity() {
                 AppBackground {
                     Box(Modifier.fillMaxSize()) {
                         val m = Modifier.fillMaxSize().statusBarsPadding()
-                        when (tab) {
-                            0 -> DownloadScreen(settings, sharedUrl.value, onSharedUsed = { sharedUrl.value = null }, modifier = m)
-                            1 -> LibraryScreen(modifier = m)
-                            2 -> CreatorsScreen(settings, modifier = m)
-                            3 -> InsightsScreen(modifier = m)
-                            else -> SettingsScreen(settings, modifier = m)
+                        // The new screen glides in from the side its icon is on
+                        AnimatedContent(tab, label = "screen", transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(sizeSpec()) { dir * it / 5 } + fadeIn(tween(200, delayMillis = 60))) togetherWith
+                                (slideOutHorizontally(sizeSpec()) { -dir * it / 5 } + fadeOut(tween(110)))
+                        }) { shown ->
+                            when (shown) {
+                                0 -> DownloadScreen(settings, sharedUrl.value, onSharedUsed = { sharedUrl.value = null }, modifier = m)
+                                1 -> LibraryScreen(modifier = m)
+                                2 -> CreatorsScreen(settings, modifier = m)
+                                3 -> InsightsScreen(modifier = m)
+                                else -> SettingsScreen(settings, modifier = m)
+                            }
                         }
                         FloatingNav(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
                     }
@@ -130,28 +145,28 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Floating rounded bar: icons only, the chosen tab grows into a gradient pill with its name. */
+/** Floating rounded bar: icons only, with an accent pill that slides to the chosen tab. */
 @Composable
 private fun FloatingNav(selected: Int, modifier: Modifier, onSelect: (Int) -> Unit) {
     val shape = RoundedCornerShape(32.dp)
     val bar = if (LocalDark.current) Color(0xF01B1628) else Color(0xF5FFFFFF)
-    Row(
+    Box(
         modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()
             .shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(shape).background(bar).border(1.dp, Glass.border, shape).padding(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Icons only, every tab the same width; the chosen one sits on the accent pill
-        TABS.forEachIndexed { i, t ->
-            val on = i == selected
-            val tint by animateColorAsState(if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, label = "tint")
-            Box(
-                Modifier.weight(1f).height(48.dp).padding(horizontal = 3.dp).clip(RoundedCornerShape(50))
-                    .then(if (on) Modifier.background(accentFill()) else Modifier)
-                    .clickable(remember { MutableInteractionSource() }, null) { onSelect(i) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(24.dp))
+        SlidingPill(TABS.size, selected, 48.dp, inset = 3.dp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TABS.forEachIndexed { i, t ->
+                val tint by animateColorAsState(if (i == selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, label = "tint")
+                Box(
+                    Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(50))
+                        .clickable(remember { MutableInteractionSource() }, null) { onSelect(i) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(24.dp))
+                }
             }
         }
-    }}
+    }
+}

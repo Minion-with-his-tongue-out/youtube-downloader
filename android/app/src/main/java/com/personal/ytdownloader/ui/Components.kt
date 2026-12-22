@@ -1,5 +1,8 @@
 package com.personal.ytdownloader.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,6 +65,7 @@ fun GlassCard(
             .background(if (strong) Glass.fillStrong else Glass.fill)
             .border(1.dp, Glass.border, shape)
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .animateContentSize(sizeSpec())  // cards grow and shrink smoothly when what's in them changes
             .padding(padding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
@@ -98,7 +102,7 @@ fun ScreenHeader(title: String, subtitle: String? = null, trailing: (@Composable
 fun RoundIcon(icon: ImageVector, description: String, modifier: Modifier = Modifier, active: Boolean = false, onClick: () -> Unit) {
     Box(
         modifier.size(44.dp).clip(CircleShape)
-            .background(if (active) accentFill() else Brush.linearGradient(listOf(Glass.fillStrong, Glass.fillStrong)))
+            .accentWhen(active, Glass.fillStrong)
             .border(1.dp, Glass.border, CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, description, Modifier.size(22.dp), tint = if (active) Color.White else MaterialTheme.colorScheme.onSurface) }
@@ -143,29 +147,25 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     }
 }
 
-/** Pill-shaped segmented choice; the chosen one is filled with the accent gradient. */
+/** Pill-shaped segmented choice; the accent pill slides to the chosen one. */
 @Composable
 fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
-    val minimal = LocalMinimal.current
-    Row(
+    Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Glass.fillStrong)
             .border(1.dp, Glass.border, RoundedCornerShape(50)).padding(4.dp),
     ) {
-        options.forEach { o ->
-            val on = o == selected
-            Box(
-                Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(50))
-                    .background(
-                        if (!on) Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
-                        else if (minimal) Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary))
-                        else accentFill()
-                    )
-                    .clickable { onSelect(o) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label(o), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
-                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    color = if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+        SlidingPill(options.size, options.indexOf(selected), 42.dp)
+        Row {
+            options.forEach { o ->
+                val on = o == selected
+                val color by animateColorAsState(if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fadeSpec(), label = "segment")
+                Box(
+                    Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(50)).clickable { onSelect(o) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label(o), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = color)
+                }
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.personal.ytdownloader.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -108,6 +110,11 @@ fun AppTheme(settings: Settings, content: @Composable () -> Unit) {
     }
     val accent = if (dynamic) listOf(scheme.primary, scheme.tertiary, scheme.secondary)
     else ACCENTS[settings.accent] ?: ACCENTS.getValue("violet")
+    // Picking another accent or theme fades the colours over
+    @Composable fun fade(c: Color) = animateColorAsState(c, tween(350), label = "theme").value
+    val shownAccent = accent.map { fade(it) }
+    val shownScheme = scheme.copy(primary = fade(scheme.primary), background = fade(scheme.background),
+        onSurface = fade(scheme.onSurface), onSurfaceVariant = fade(scheme.onSurfaceVariant))
     // Light status-bar icons on the dark theme and dark ones on the light theme
     val view = androidx.compose.ui.platform.LocalView.current
     if (!view.isInEditMode) androidx.compose.runtime.SideEffect {
@@ -117,8 +124,8 @@ fun AppTheme(settings: Settings, content: @Composable () -> Unit) {
             }
         }
     }
-    CompositionLocalProvider(LocalAccent provides accent, LocalMinimal provides settings.minimal, LocalDark provides dark) {
-        MaterialTheme(colorScheme = scheme, typography = AppType, content = content)
+    CompositionLocalProvider(LocalAccent provides shownAccent, LocalMinimal provides settings.minimal, LocalDark provides dark) {
+        MaterialTheme(colorScheme = shownScheme, typography = AppType, content = content)
     }
 }
 

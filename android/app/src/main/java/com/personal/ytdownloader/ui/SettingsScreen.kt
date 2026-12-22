@@ -1,5 +1,9 @@
 package com.personal.ytdownloader.ui
 
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.animation.core.animateFloatAsState
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -119,13 +123,14 @@ fun SettingsScreen(settings: Settings, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Swatch(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val on by animateFloatAsState(if (selected) 1f else 0f, slideSpec(), label = "swatch")
+    val ring = MaterialTheme.colorScheme.onSurface
     Box(
-        Modifier.size(48.dp).border(if (selected) 3.dp else 0.dp,
-            if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
-            .clickable(onClick = onClick),
+        Modifier.size(48.dp).border(3.dp, ring.copy(alpha = on.coerceIn(0f, 1f)), CircleShape)
+            .clip(CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        content()
-        if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White)
+        Box(Modifier.scale(1f - 0.08f * on)) { content() }
+        Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.scale(on.coerceAtLeast(0f)).alpha(on.coerceIn(0f, 1f)))
     }
 }
